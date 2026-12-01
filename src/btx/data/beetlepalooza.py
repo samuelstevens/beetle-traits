@@ -45,6 +45,11 @@ class Config(utils.Config):
     annotators: list[str] = dataclasses.field(default_factory=lambda: ["IsaFluck"])
     """According to Aly, we need to filter by `annotator="IsaFluck"`. See https://hdrimageomics.slack.com/archives/C08T6MCFME1/p1763993618130059?thread_ts=1763935266.449869&cid=C08T6MCFME1 for more context."""
 
+    fraction: float = 1.0
+    """Fraction of annotations to keep, for data-scaling ablations. Sampled after the deterministic sort in `_trusted_data`, so the subset is reproducible. Note mixing weights are proportional to dataset length, so this reduces sampling frequency as well as data volume."""
+    seed: int = 17
+    """Seed for the `fraction` subsample."""
+
     @property
     def key(self) -> str:
         return "beetlepalooza"
@@ -56,7 +61,8 @@ class Config(utils.Config):
     def __post_init__(self):
         # TODO: Check that hf_root exists and is a directory
         # TODO: Check that annotations.json exists and is a file.
-        pass
+        msg = f"Expected fraction in (0, 1], got {self.fraction}"
+        assert 0.0 < self.fraction <= 1.0, msg
 
 
 @beartype.beartype
@@ -161,8 +167,18 @@ class Dataset(utils.Dataset):
 
     def __init__(self, cfg: Config):
         self._cfg = cfg
-        self.df = _trusted_data(cfg)
         self.logger = logging.getLogger("beetlepalooza-ds")
+        self.df = _trusted_data(cfg)
+        if cfg.fraction < 1.0:
+            n_before = self.df.height
+            self.df = self.df.sample(fraction=cfg.fraction, shuffle=True, seed=cfg.seed)
+            self.logger.info(
+                "Subsampled to fraction=%.3g (seed=%d): %d -> %d annotations.",
+                cfg.fraction,
+                cfg.seed,
+                n_before,
+                self.df.height,
+            )
         self.logger.warning("Warning: elytra_width measurements are inaccurate")
         msg = "BeetlePalooza dataset is empty after annotator/measurement filtering."
         assert self.df.height > 0, msg
