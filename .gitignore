@@ -11,3 +11,22 @@ wandb/
 .coverage
 .claude
 .env
+
+# Run artifacts
+.wandb/
+checkpoints/
+slurm-*.out
+
+# Marimo session caches (any depth)
+__marimo__/
+
+# Ad-hoc example image dumps
+calosoma_examples/
+pascal_examples/
+
+docs/experiments/*/results/*_viz/
+docs/experiments/*/results/*_predictions/
+
+# results
+docs/experiments/012-make-unlabeled/results/
+docs/experiments/019-full-measurements/results/beetle_lengths_cm.csv

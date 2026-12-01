@@ -32,7 +32,7 @@ def _(mo):
 @app.cell
 def _(pathlib, pl):
     results_dpath = pathlib.Path(
-        "/fs/scratch/PAS2136/cain429/beetle-traits-exp-10/results"
+        "/fs/ess/PAS2136/cain429/beetles/beetle-traits-exp-10/results"
     )
 
     n_samples_order = ["0", "5", "10", "15", "all"]
@@ -344,7 +344,7 @@ def _():
 @app.cell
 def _(Image, np, pathlib, pl, plt):
     _results_dpath = pathlib.Path(
-        "/fs/scratch/PAS2136/cain429/beetle-traits-exp-10/results"
+        "/fs/ess/PAS2136/cain429/beetles/beetle-traits-exp-10/results"
     )
     _heavy_cols = [
         "dataset",

@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <style>
+    #vis.vega-embed {
+      width: 100%;
+      display: flex;
+    }
+
+    #vis.vega-embed details,
+    #vis.vega-embed details summary {
+      position: relative;
+    }
+  </style>
+  <script type="text/javascript" src="https://cdn.jsdelivr.net/npm/vega@6"></script>
+  <script type="text/javascript" src="https://cdn.jsdelivr.net/npm/vega-lite@6.1.0"></script>
+  <script type="text/javascript" src="https://cdn.jsdelivr.net/npm/vega-embed@7"></script>
+</head>
+<body>
+  <div id="vis"></div>
+  <script>
+    (function(vegaEmbed) {
+      var spec = {"config": {"view": {"continuousWidth": 300, "continuousHeight": 300}}, "layer": [{"data": {"name": "data-ef6a9c5c6f61e588d97aab48a54afbe7"}, "mark": {"type": "line", "point": true}, "encoding": {"color": {"field": "genus", "title": "Genus", "type": "nominal"}, "tooltip": [{"field": "genus", "type": "nominal"}, {"field": "n_samples", "type": "ordinal"}, {"field": "median_length_pct_err", "type": "quantitative"}, {"field": "n", "type": "quantitative"}], "x": {"field": "n_samples", "sort": ["0", "5", "10", "15", "all"], "title": "Samples added per genus", "type": "ordinal"}, "y": {"field": "median_length_pct_err", "scale": {"type": "log"}, "title": "Median length percent error (%)", "type": "quantitative"}}}, {"data": {"name": "data-0497071934d6759c03a2c7441c5a329f"}, "mark": {"type": "rule", "color": "red", "strokeDash": [4, 4]}, "encoding": {"y": {"field": "y", "type": "quantitative"}}}], "height": 350, "title": "Target genus error vs annotations added (red = 0.3% target)", "width": 500, "$schema": "https://vega.github.io/schema/vega-lite/v6.1.0.json", "datasets": {"data-ef6a9c5c6f61e588d97aab48a54afbe7": [{"n_samples": "0", "genus": "Metrius", "median_length_pct_err": 1.0550358295440674, "mean_length_pct_err": 1.3639873266220093, "n": 47}, {"n_samples": "all", "genus": "Discoderus", "median_length_pct_err": 2.0155930519104004, "mean_length_pct_err": 2.3638646602630615, "n": 79}, {"n_samples": "0", "genus": "Discoderus", "median_length_pct_err": 1.9911904335021973, "mean_length_pct_err": 3.1824023723602295, "n": 79}, {"n_samples": "5", "genus": "Discoderus", "median_length_pct_err": 1.8547555208206177, "mean_length_pct_err": 2.9217100143432617, "n": 79}, {"n_samples": "15", "genus": "Discoderus", "median_length_pct_err": 2.192438840866089, "mean_length_pct_err": 3.023804187774658, "n": 79}, {"n_samples": "5", "genus": "Dicheirus", "median_length_pct_err": 2.887111186981201, "mean_length_pct_err": 3.016939640045166, "n": 57}, {"n_samples": "10", "genus": "Dicheirus", "median_length_pct_err": 2.756580352783203, "mean_length_pct_err": 3.0084433555603027, "n": 57}, {"n_samples": "5", "genus": "Metrius", "median_length_pct_err": 1.2929075956344604, "mean_length_pct_err": 1.4130288362503052, "n": 47}, {"n_samples": "10", "genus": "Metrius", "median_length_pct_err": 0.8802066445350647, "mean_length_pct_err": 1.2230960130691528, "n": 47}, {"n_samples": "15", "genus": "Dicheirus", "median_length_pct_err": 2.6212379932403564, "mean_length_pct_err": 2.9039466381073, "n": 57}, {"n_samples": "0", "genus": "Dicheirus", "median_length_pct_err": 2.518174171447754, "mean_length_pct_err": 2.9279937744140625, "n": 57}, {"n_samples": "15", "genus": "Metrius", "median_length_pct_err": 0.8757277131080627, "mean_length_pct_err": 1.393490195274353, "n": 47}, {"n_samples": "all", "genus": "Metrius", "median_length_pct_err": 1.2488715648651123, "mean_length_pct_err": 1.3847668170928955, "n": 47}, {"n_samples": "10", "genus": "Discoderus", "median_length_pct_err": 1.8168220520019531, "mean_length_pct_err": 2.8365936279296875, "n": 79}, {"n_samples": "all", "genus": "Dicheirus", "median_length_pct_err": 2.387270450592041, "mean_length_pct_err": 2.708672046661377, "n": 57}], "data-0497071934d6759c03a2c7441c5a329f": [{"y": 0.3}]}};
+      var embedOpt = {"mode": "vega-lite"};
+
+      function showError(el, error){
+          el.innerHTML = ('<div style="color:red;">'
+                          + '<p>JavaScript Error: ' + error.message + '</p>'
+                          + "<p>This usually means there's a typo in your chart specification. "
+                          + "See the javascript console for the full traceback.</p>"
+                          + '</div>');
+          throw error;
+      }
+      const el = document.getElementById('vis');
+      vegaEmbed("#vis", spec, embedOpt)
+        .catch(error => showError(el, error));
+    })(vegaEmbed);
+
+  </script>
+</body>
+</html>

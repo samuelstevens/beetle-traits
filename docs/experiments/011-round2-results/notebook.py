@@ -83,9 +83,9 @@ def _(pathlib, pl):
     _cfg = _biorepo.Config(
         split="train",
         annotations=pathlib.Path(
-            "/fs/scratch/PAS2136/cain429/biorepo-formatted/annotations.json"
+            "/fs/ess/PAS2136/cain429/beetles/biorepo-formatted/annotations.json"
         ),
-        root=pathlib.Path("/fs/scratch/PAS2136/cain429/Subset-Exp"),
+        root=pathlib.Path("/fs/ess/PAS2136/cain429/beetles/Subset-Exp"),
     )
     train_genera = frozenset(
         _biorepo
@@ -449,7 +449,7 @@ def _(dfs, genus_picker, mo, pl, plt):
 
             _err = _row["length_pct_err"]
             _ax.set_title(
-                f"{_row['scientific_name']}\n{_err:.1f}% err"
+                f"{_row['scientific_name']}\n{_err:.1f}% length err"
                 if np.isfinite(_err)
                 else _row["scientific_name"],
                 fontsize=8,

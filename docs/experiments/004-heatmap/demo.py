@@ -49,9 +49,9 @@ def _(Image, btx, np, pathlib):
     HAWAII_HF_ROOT = pathlib.Path(
         "/fs/ess/PAS2136/samuelstevens/datasets/hawaii-beetles"
     )
-    BIOREPO_ROOT = pathlib.Path("/fs/scratch/PAS2136/cain429/Subset-Exp")
+    BIOREPO_ROOT = pathlib.Path("/fs/ess//PAS2136/cain429/Subset-Exp")
     BIOREPO_ANN = pathlib.Path(
-        "/fs/scratch/PAS2136/cain429/biorepo-formatted/annotations.json"
+        "/fs/ess//PAS2136/cain429/biorepo-formatted/annotations.json"
     )
 
     dataset_rows = [

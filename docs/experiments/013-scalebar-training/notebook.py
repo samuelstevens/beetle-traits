@@ -13,7 +13,6 @@ def _():
     from PIL import Image
 
     import btx.data as data
-
     return Image, data, mo, np, pl, plt
 
 
@@ -39,6 +38,13 @@ def _(mo):
 def _(pl):
     df = pl.read_csv("/fs/ess/PAS2136/CarabidImaging/allImages.csv", null_values=["NA"])
     df
+    return
+
+
+@app.cell
+def _(pl):
+    odf = pl.read_parquet("/users/PAS2136/cain429/projects/beetle-traits/docs/experiments/011-round2-results/results/1ykzeqat.parquet")
+    odf
     return
 
 

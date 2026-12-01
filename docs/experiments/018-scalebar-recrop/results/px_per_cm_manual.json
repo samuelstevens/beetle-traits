@@ -1,0 +1,130 @@
+{
+  "Cyclotrachelus_torvus-Atray-Y2019-NEON.BET.D09.005501-NEON.BET.D09.005596": {
+    "px_per_cm": 273.5704050773666,
+    "scalebar_pts": [
+      [
+        185.76578645235364,
+        107.71092003640254
+      ],
+      [
+        456.1377726750861,
+        149.42129764400752
+      ]
+    ],
+    "source": "manual",
+    "img_fpath": "/fs/ess/PAS2136/CarabidImaging/Output-Finalized/Cropped/scalebars/Cyclotrachelus_torvus-Atray-Y2019-NEON.BET.D09.005501-NEON.BET.D09.005596_scalebar.png",
+    "display_scale": 0.38142857142857145
+  },
+  "Badister_grandiceps-Ctray-Y2018-NEON.BET.D05.004540": {
+    "px_per_cm": 576.0985661840009,
+    "scalebar_pts": [
+      [
+        427.6704143112254,
+        228.12405920902015
+      ],
+      [
+        993.5859072689719,
+        335.96288704784797
+      ]
+    ],
+    "source": "manual",
+    "img_fpath": "/fs/ess/PAS2136/CarabidImaging/Output-Finalized/Cropped/scalebars/Badister_grandiceps-Ctray-Y2018-NEON.BET.D05.004540_scalebar.png",
+    "display_scale": 1.0
+  },
+  "Amara_conflata-Ctray-Y2019-NEON.BET.D16.002739-NEON.BET.D16.002753": {
+    "px_per_cm": 389.6305942813013,
+    "scalebar_pts": [
+      [
+        249.39999389648438,
+        167.8333282470703
+      ],
+      [
+        633.3999938964844,
+        233.83332824707034
+      ]
+    ],
+    "source": "manual",
+    "img_fpath": "/fs/ess/PAS2136/CarabidImaging/Output-Finalized/Cropped/scalebars/Amara_conflata-Ctray-Y2019-NEON.BET.D16.002739-NEON.BET.D16.002753_scalebar.png",
+    "display_scale": 1.0
+  },
+  "Notiophilus_aeneus-Btray-Y2019-NEON.BET.D07.005715-NEON.BET.D07.006384": {
+    "px_per_cm": 529.5135246633266,
+    "scalebar_pts": [
+      [
+        5394.163340393926,
+        3712.0810084680224
+      ],
+      [
+        5923.515453069982,
+        3699.007615382235
+      ]
+    ],
+    "source": "manual",
+    "img_fpath": "/fs/ess/PAS2136/CarabidImaging/Images/FinalImages/SmallBeetles/Notiophilus_aeneus-Btray-Y2019-NEON.BET.D07.005715-NEON.BET.D07.006384.png",
+    "display_scale": 3.1636363636363636
+  },
+  "Poecilus_chalcites-Atray-Y2019-NEON.BET.D06.005283-NEON.BET.D06.005545": {
+    "px_per_cm": 230.49317338111774,
+    "scalebar_pts": [
+      [
+        1149.9567836707745,
+        1067.7246597920252
+      ],
+      [
+        1380.4168775674882,
+        1071.629540893402
+      ]
+    ],
+    "source": "manual",
+    "img_fpath": "/fs/ess/PAS2136/CarabidImaging/Images/FinalImages/ABTrays/Poecilus_chalcites-Atray-Y2019-NEON.BET.D06.005283-NEON.BET.D06.005545.png",
+    "display_scale": 1.8909090909090909
+  },
+  "Pterostichus_serripes-Ctray-Y2021-NEON.BET.D17.002162-NEON.BET.D17.002176": {
+    "px_per_cm": 391.97852230968283,
+    "scalebar_pts": [
+      [
+        152.37543053960965,
+        155.02295679001583
+      ],
+      [
+        543.0631458094146,
+        186.8077186947777
+      ]
+    ],
+    "source": "manual",
+    "img_fpath": "/fs/ess/PAS2136/CarabidImaging/Output-Finalized/Cropped/scalebars/Pterostichus_serripes-Ctray-Y2021-NEON.BET.D17.002162-NEON.BET.D17.002176_scalebar.png",
+    "display_scale": 0.4492857142857143
+  },
+  "Amara_obesa-Btray-Y2019-NEON.BET.D09.004811-NEON.BET.D09.005580": {
+    "px_per_cm": 331.45145698617245,
+    "scalebar_pts": [
+      [
+        75.3272101033295,
+        143.1210928184768
+      ],
+      [
+        406.7669345579793,
+        140.33229528507496
+      ]
+    ],
+    "source": "manual",
+    "img_fpath": "/fs/ess/PAS2136/CarabidImaging/Output-Finalized/Cropped/scalebars/Amara_obesa-Btray-Y2019-NEON.BET.D09.004811-NEON.BET.D09.005580_scalebar.png",
+    "display_scale": 0.34714285714285714
+  },
+  "Galerita_bicolor-Btray-Y2022-NEON.BET.D07.012410-NEON.BET.D07.014012": {
+    "px_per_cm": 322.0079694495405,
+    "scalebar_pts": [
+      [
+        119.4913892078071,
+        89.82280828066855
+      ],
+      [
+        441.337543053961,
+        100.02994516884999
+      ]
+    ],
+    "source": "manual",
+    "img_fpath": "/fs/ess/PAS2136/CarabidImaging/Output-Finalized/Cropped/scalebars/Galerita_bicolor-Btray-Y2022-NEON.BET.D07.012410-NEON.BET.D07.014012_scalebar.png",
+    "display_scale": 0.37357142857142855
+  }
+}

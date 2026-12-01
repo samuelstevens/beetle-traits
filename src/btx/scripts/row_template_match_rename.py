@@ -1,5 +1,5 @@
 """
-Test template matching and position inference for beetle images.
+Template matching and position inference for beetle images.
 
 This script:
 1. Template matches individual beetles on group images
@@ -10,33 +10,29 @@ This script:
 
 USAGE:
 ------
-1. First run in DRY_RUN mode (DRY_RUN = True) to see what would be renamed
-2. Review the visualizations in ./template_match_output/
+1. First run with --dry-run (the default) to see what would be renamed
+2. Review the visualizations in output_dir/
 3. Check the rename log CSV
-4. If satisfied, set DRY_RUN = False to actually rename files
+4. If satisfied, rerun with --no-dry-run to actually rename files
 
-CONFIGURATION:
---------------
-- PROCESS_ALL_IMAGES: True = process all images in metadata, False = use TEST_GROUP_IMAGES list
-- DRY_RUN: True = show what would happen, False = actually rename files
-- CREATE_RENAME_LOG: True = save CSV log of all renames
-- ROW_CENTER_TOLERANCE_RATIO: Ratio of row tolerance to average beetle height (0.226 = 50px @ 221.4px avg height)
-- SCALEBAR_ROW_TOLERANCE_RATIO: Ratio for scale bar row detection (dynamic, scales with beetle size)
+CONFIGURATION (key Config fields):
+------------------------------------
+- process_all_images: True = all group images in metadata, False = use test_group_images list
+- dry_run: True = show what would happen, False = actually rename files
+- create_rename_log: True = save CSV log of all renames
+- row_center_tolerance_ratio: tolerance / avg beetle height (default 50px / 221.4px avg)
 
 Visualization color key:
 - Cyan: Scale bar location and horizontal reference line
 - Red boxes: Beetle bounding boxes
-- Magenta lines: Beetle center Y (thick)
-- Light blue lines: Beetle top Y (thin)
-- Orange lines: Beetle bottom Y (thin)
+- Magenta lines: Beetle center Y
+- Light blue lines: Beetle top Y
+- Orange lines: Beetle bottom Y
 - Green lines: ElytraLength measurements
 - Yellow lines: ElytraWidth measurements
 - White labels: Inferred beetle positions (#1, #2, etc.)
 
-Row detection: Beetles are grouped into rows if their centers, tops, OR bottoms
-are within a dynamic tolerance that scales with beetle size. The tolerance is calculated
-as (average_beetle_height * ROW_CENTER_TOLERANCE_RATIO), ensuring consistent grouping
-across images with different-sized beetles.
+Row detection: Beetles are grouped into rows if their centers, tops, OR bottoms are within a dynamic tolerance that scales with beetle size. The tolerance is (average_beetle_height * row_center_tolerance_ratio).
 """
 
 import ast
@@ -95,7 +91,7 @@ class Config:
     """Ratio of tolerance to average beetle height."""
 
     scalebar_row_tolerance_ratio: float = 50 / 221.4
-    """Ratio for scale bar row detection."""
+    """Ratio for scale bar row detection. NOTE: currently unused — is_row_near_scalebar ignores its tolerance arg."""
 
     # Visualization settings
     bbox_color: tuple[int, int, int] = (255, 0, 0)
@@ -120,13 +116,13 @@ class Config:
 class BeetleMatch(NamedTuple):
     """Result of template matching for one beetle."""
 
-    x: float  # Top-left x coordinate
-    y: float  # Top-left y coordinate
-    width: int  # Width of individual image
-    height: int  # Height of individual image
+    x: float
+    y: float
+    width: int
+    height: int
     ncc: float  # Normalized cross-correlation score
-    individual_path: str  # Relative path like "part_000/A00000001831_specimen_5.png"
-    filename_position: int  # Position claimed in filename
+    individual_path: str  # Relative path, e.g. "part_000/A00000001831_specimen_5.png"
+    filename_position: int  # Position claimed in filename (may differ from inferred)
 
 
 class RenameOperation(NamedTuple):
@@ -134,8 +130,8 @@ class RenameOperation(NamedTuple):
 
     old_path: pathlib.Path
     new_path: pathlib.Path
-    old_relative: str  # Relative path from INDIVIDUAL_IMAGES_DIR
-    new_relative: str  # Relative path from INDIVIDUAL_IMAGES_DIR
+    old_relative: str  # Relative path from cfg.hf_root
+    new_relative: str  # Relative path from cfg.hf_root
     group_image: str
     old_position: int
     new_position: int
@@ -167,16 +163,7 @@ def parse_coords(coords_str):
 
 
 def create_new_filename(old_path: str, new_position: int) -> str:
-    """
-    Create new filename with corrected position number.
-
-    Args:
-        old_path: Original path like "part_000/A00000001831_specimen_5.png"
-        new_position: New position number
-
-    Returns:
-        New path like "part_000/A00000001831_specimen_3.png"
-    """
+    """Return path with corrected position suffix, e.g. "part_000/A_specimen_5.png" -> "..._3.png"."""
     path_obj = pathlib.Path(old_path)
     old_stem = path_obj.stem  # e.g., "A00000001831_specimen_5"
     extension = path_obj.suffix  # e.g., ".png"
@@ -196,16 +183,7 @@ def create_new_filename(old_path: str, new_position: int) -> str:
 def update_metadata_csv(
     rename_ops: list[RenameOperation], cfg: Config
 ) -> tuple[int, int]:
-    """
-    Update metadata.csv to reflect renamed files.
-
-    Args:
-        rename_ops: List of successfully completed rename operations
-        cfg: Configuration object
-
-    Returns:
-        Tuple of (successful_updates, failed_updates)
-    """
+    """Update individualImageFilePath entries in metadata.csv after renames. Returns (successful, failed)."""
     print("\n" + "=" * 60)
     print("UPDATING METADATA CSV")
     print("=" * 60)
@@ -297,19 +275,7 @@ def update_metadata_csv(
 def execute_renames(
     rename_ops: list[RenameOperation], dry_run: bool = True
 ) -> tuple[int, int, list[RenameOperation]]:
-    """
-    Execute file rename operations using a two-phase approach to avoid conflicts.
-
-    Phase 1: Rename all files to temporary names (with .tmp_rename suffix)
-    Phase 2: Rename from temporary names to final names
-
-    Args:
-        rename_ops: List of rename operations to perform
-        dry_run: If True, only print what would happen
-
-    Returns:
-        Tuple of (successful_renames, failed_renames, successfully_renamed_operations)
-    """
+    """Rename files via temp names first to avoid conflicts when positions swap. Returns (successful, failed, completed_ops)."""
     successful = 0
     failed = 0
     completed_ops = []  # Track successfully completed operations
@@ -416,17 +382,7 @@ def template_match_beetles(
     individual_paths: list[tuple[str, int]],  # (path, filename_position)
     cfg: Config,
 ) -> list[BeetleMatch]:
-    """
-    Template match all individual beetles on the group image.
-
-    Args:
-        group_image_path: Path to group image
-        individual_paths: List of (individual_image_path, filename_position) tuples
-        cfg: Configuration object
-
-    Returns:
-        List of BeetleMatch objects with coordinates and scores
-    """
+    """NCC template-match each individual crop against the group image, returning pixel locations and scores."""
     print(f"\nLoading group image: {group_image_path}")
     group_img = np.asarray(Image.open(group_image_path).convert("L"))
     print(f"  Group image size: {group_img.shape}")
@@ -482,20 +438,7 @@ def template_match_beetles(
 def beetles_on_same_row(
     beetle1: BeetleMatch, beetle2: BeetleMatch, tolerance: float = 30
 ) -> bool:
-    """
-    Check if two beetles are on the same row based on their vertical alignment.
-
-    Checks if centers, tops, OR bottoms are within tolerance. This handles cases where
-    beetles are at different heights but clearly on the same row.
-
-    Args:
-        beetle1: First beetle
-        beetle2: Second beetle
-        tolerance: Vertical tolerance in pixels
-
-    Returns:
-        True if any of (centers, tops, or bottoms) are within tolerance
-    """
+    """True if centers, tops, OR bottoms are within tolerance; OR logic handles beetles at different heights on the same row."""
     # Calculate vertical positions
     top1, top2 = beetle1.y, beetle2.y
     bottom1 = beetle1.y + beetle1.height
@@ -514,16 +457,7 @@ def beetles_on_same_row(
 def group_beetles_into_rows(
     matches: list[BeetleMatch], center_tolerance: float = 30
 ) -> list[list[BeetleMatch]]:
-    """
-    Group beetles into rows based on their vertical centers.
-
-    Args:
-        matches: List of BeetleMatch objects
-        center_tolerance: Max distance between vertical centers for beetles to be in same row
-
-    Returns:
-        List of rows, where each row is a list of BeetleMatch objects sorted left-to-right
-    """
+    """Cluster beetles into rows by vertical alignment (iterative merge), sorted top-to-bottom; each row left-to-right."""
     if not matches:
         return []
 
@@ -583,18 +517,9 @@ def group_beetles_into_rows(
 def is_row_near_scalebar(
     row: list[BeetleMatch], scalebar_y: float, tolerance: float = 50
 ) -> bool:
-    """
-    Check if a row of beetles is on the same row as the scale bar.
-
-    Args:
-        row: List of BeetleMatch objects in the same row
-        scalebar_y: Y coordinate of scale bar center
-        tolerance: Vertical tolerance in pixels
-    """
-    # Check if scale bar y is within the vertical span of any beetle in the row
+    """True if any beetle's vertical midpoint is above scalebar_y. NOTE: tolerance param is currently unused."""
     for beetle in row:
-        beetle_top = beetle.y
-        if beetle_top + (beetle.height / 2) < scalebar_y:
+        if beetle.y + (beetle.height / 2) < scalebar_y:
             return True
     return False
 
@@ -605,23 +530,7 @@ def infer_positions(
     row_tolerance: float,
     scalebar_tolerance: float,
 ) -> dict[int, BeetleMatch]:
-    """
-    Infer correct beetle positions based on spatial layout using row detection.
-
-    Args:
-        matches: List of BeetleMatch objects
-        scale_bar: ScaleBar object with position information
-        row_tolerance: Tolerance for grouping beetles into same row (pixels)
-        scalebar_tolerance: Tolerance for detecting scale bar row (pixels)
-
-    Logic:
-    1. Group beetles into rows based on vertical overlap of bounding boxes
-    2. If a row contains the scale bar: that row comes first, ordered left-to-right
-    3. Other rows ordered top-to-bottom, within each row ordered left-to-right
-
-    Returns:
-        Dictionary mapping inferred position (1, 2, 3...) to BeetleMatch
-    """
+    """Map position numbers (1-N) to beetles: scale-bar row numbered first left-to-right, then remaining rows top-to-bottom."""
     print("\n" + "=" * 60)
     print("INFERRING BEETLE POSITIONS")
     print("=" * 60)
@@ -714,12 +623,7 @@ def infer_positions(
 def get_measurements(
     measurements_df: pl.DataFrame, picture_id: str, inferred_position: int
 ) -> dict[str, dict]:
-    """
-    Get measurement data for a specific beetle position.
-
-    Returns:
-        Dict with 'ElytraLength' and 'ElytraWidth' keys containing coordinate dicts
-    """
+    """Return ElytraLength and ElytraWidth coordinate dicts for one beetle position."""
     rows = measurements_df.filter(
         (pl.col("pictureID") == picture_id)
         & (pl.col("individual") == inferred_position)
@@ -744,9 +648,7 @@ def visualize_results(
     output_path: pathlib.Path,
     cfg: Config,
 ):
-    """
-    Draw bounding boxes and measurements on the group image.
-    """
+    """Draw bounding boxes, alignment lines, scale bar, and elytra measurements on the group image."""
     print("\n" + "=" * 60)
     print("CREATING VISUALIZATION")
     print("=" * 60)
@@ -873,12 +775,7 @@ def process_single_image(
     metadata_df: pl.DataFrame,
     cfg: Config,
 ) -> list[RenameOperation]:
-    """
-    Process a single group image.
-
-    Returns:
-        List of RenameOperation objects for files that need to be renamed
-    """
+    """Template match, infer positions, and visualize one group image; return renames needed to fix position labels."""
     print("\n" + "=" * 80)
     print(f"PROCESSING: {test_group_image}")
     print("=" * 80)
@@ -1014,6 +911,7 @@ def process_single_image(
 
 
 def main(cfg: Config) -> int:
+    """Load measurements and metadata, process all group images, execute renames, and update metadata.csv."""
     print("=" * 80)
     print("BEETLE POSITION INFERENCE AND TEMPLATE MATCHING")
     print("=" * 80)

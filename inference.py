@@ -14,6 +14,7 @@ import typing as tp
 import beartype
 import equinox as eqx
 import jax
+import jax.nn as jnn
 import jax.numpy as jnp
 import numpy as np
 import polars as pl
@@ -28,7 +29,11 @@ import btx.metrics
 import btx.modeling
 import btx.objectives.heatmap
 
-SCHEMA = pl.Schema({
+_N_CHANNELS = len(btx.objectives.heatmap.CHANNEL_NAMES)
+_HEATMAP_SIZE = 64
+_HEATMAP_FLAT = _N_CHANNELS * _HEATMAP_SIZE * _HEATMAP_SIZE  # 16384
+
+_BASE_SCHEMA = {
     # Metadata
     "beetle_id": pl.String,
     "scientific_name": pl.String,
@@ -51,9 +56,23 @@ SCHEMA = pl.Schema({
     # Coordinates: flat [w0_x, w0_y, w1_x, w1_y, l0_x, l0_y, l1_x, l1_y]
     "pred_coords_px": pl.Array(pl.Float32, 8),
     "gt_coords_px": pl.Array(pl.Float32, 8),
-    # CLS embedding from frozen ViT backbone
-    "cls_embedding": pl.List(pl.Float32),
-})
+}
+
+_HEATMAP_SCHEMA = {
+    # Softmax probabilities (4, 64, 64) flattened — only present when save_heatmaps=True
+    "heatmap_probs": pl.Array(pl.Float32, _HEATMAP_FLAT),
+    # Shannon entropy per endpoint channel [width_p0, width_p1, length_p0, length_p1]
+    "channel_entropy": pl.Array(pl.Float32, _N_CHANNELS),
+}
+
+
+def make_schema(save_heatmaps: bool, embed_dim: int) -> pl.Schema:
+    fields = dict(_BASE_SCHEMA)
+    # Fixed-size Array, not List: polars encodes List as Arrow LargeList, which most parquet viewers (including VSCode's) cannot read.
+    fields["cls_embedding"] = pl.Array(pl.Float32, embed_dim)
+    if save_heatmaps:
+        fields.update(_HEATMAP_SCHEMA)
+    return pl.Schema(fields)
 
 
 @beartype.beartype
@@ -73,6 +92,8 @@ class Config:
     """Number of dataloader workers."""
     out_fpath: pathlib.Path = pathlib.Path("inference_results.parquet")
     """Output Parquet file path."""
+    save_heatmaps: bool = False
+    """Also save per-channel softmax probability maps (4x64x64) and per-channel entropy. Adds ~16K float32 values per sample."""
     slurm_acct: str = ""
     """Slurm account. Empty means run locally."""
     slurm_partition: str = ""
@@ -100,6 +121,10 @@ class InferAux(eqx.Module):
     """CLS token from frozen ViT backbone."""
     mean_entropy: Float[Array, " batch"]
     """Mean heatmap entropy across 4 channels."""
+    heatmap_probs: Float[Array, "batch channels height width"]
+    """Softmax probabilities per endpoint channel. Always computed; only serialized when save_heatmaps=True."""
+    channel_entropy: Float[Array, "batch channels"]
+    """Shannon entropy per endpoint channel. Always computed; only serialized when save_heatmaps=True."""
     # Error/GT metrics (NaN when ground truth is masked/missing).
     sample_loss: Float[Array, " batch"]
     width_line_err_cm: Float[Array, " batch"]
@@ -136,9 +161,13 @@ def forward_batch(
     )(logits_bchw)
     preds_orig = btx.metrics.apply_affine(batch["t_orig_from_aug"], preds_aug)
 
-    # 3) Heatmap diagnostics: mean entropy across 4 channels.
-    _, entropy_bc, _ = btx.objectives.heatmap.get_diagnostics(
-        logits_bchw, cfg=heatmap_cfg
+    # 3) Softmax probabilities and per-channel entropy.
+    b, c, h, w = logits_bchw.shape
+    logits_centered = logits_bchw - jnp.max(logits_bchw, axis=(2, 3), keepdims=True)
+    probs_flat = jnn.softmax(jnp.reshape(logits_centered, (b, c, h * w)), axis=2)
+    probs_bchw = jnp.reshape(probs_flat, (b, c, h, w))
+    entropy_bc = -jnp.sum(
+        probs_flat * jnp.log(jnp.maximum(probs_flat, heatmap_cfg.eps)), axis=2
     )
     mean_entropy = jnp.mean(entropy_bc, axis=1)
 
@@ -180,6 +209,8 @@ def forward_batch(
         gt_coords_px=batch["points_px"],
         cls_embedding=cls_bd,
         mean_entropy=mean_entropy,
+        heatmap_probs=probs_bchw,
+        channel_entropy=entropy_bc,
         sample_loss=sample_loss,
         width_line_err_cm=line_err_cm[:, 0],
         length_line_err_cm=line_err_cm[:, 1],
@@ -191,12 +222,14 @@ def forward_batch(
 
 
 @beartype.beartype
-def batch_to_rows(aux: InferAux, metadata: dict, dataset_key: str) -> list[dict]:
+def batch_to_rows(
+    aux: InferAux, metadata: dict, dataset_key: str, *, save_heatmaps: bool
+) -> list[dict]:
     """Convert one batch of InferAux + metadata into a list of row dicts for the output DataFrame."""
     n = aux.pred_coords_px.shape[0]
     rows = []
     for i in range(n):
-        rows.append({
+        row: dict = {
             "beetle_id": metadata["beetle_id"][i],
             "scientific_name": metadata["scientific_name"][i],
             "group_img_basename": metadata["group_img_basename"][i],
@@ -214,7 +247,13 @@ def batch_to_rows(aux: InferAux, metadata: dict, dataset_key: str) -> list[dict]
             "pred_coords_px": np.asarray(aux.pred_coords_px[i]).reshape(8).tolist(),
             "gt_coords_px": np.asarray(aux.gt_coords_px[i]).reshape(8).tolist(),
             "cls_embedding": np.asarray(aux.cls_embedding[i]).tolist(),
-        })
+        }
+        if save_heatmaps:
+            row["heatmap_probs"] = (
+                np.asarray(aux.heatmap_probs[i]).reshape(_HEATMAP_FLAT).tolist()
+            )
+            row["channel_entropy"] = np.asarray(aux.channel_entropy[i]).tolist()
+        rows.append(row)
     return rows
 
 
@@ -225,6 +264,11 @@ def infer(cfg: Config):
     msg = f"Inference currently only supports heatmap objectives, got {type(objective_cfg)}"
     assert isinstance(objective_cfg, btx.objectives.heatmap.Config), msg
     heatmap_cfg = objective_cfg
+
+    if cfg.save_heatmaps:
+        assert heatmap_cfg.heatmap_size == _HEATMAP_SIZE, (
+            f"Schema assumes heatmap_size={_HEATMAP_SIZE}, got {heatmap_cfg.heatmap_size}"
+        )
 
     ds_cfgs: list[btx.data.Config] = [cfg.hawaii, cfg.beetlepalooza, cfg.biorepo]
     # go=False disables stochastic augmentation (crop, flip, rotation, color jitter). The eval path in make_transforms() also triggers on is_train=False, so either flag alone is sufficient, but we set both for clarity. Only `size` and `normalize` matter at eval time.
@@ -248,11 +292,22 @@ def infer(cfg: Config):
         for batch in dl:
             batch, metadata = btx.helpers.to_device(batch)
             aux = forward_batch(model, batch, heatmap_cfg=heatmap_cfg)
-            rows.extend(batch_to_rows(aux, metadata, ds_cfg.key))
+            rows.extend(
+                batch_to_rows(
+                    aux, metadata, ds_cfg.key, save_heatmaps=cfg.save_heatmaps
+                )
+            )
 
-    df = pl.DataFrame(rows, schema=SCHEMA)
-    assert len(df.columns) == len(SCHEMA), (
-        f"Column count mismatch: {len(df.columns)} != {len(SCHEMA)}"
+    assert rows, "No rows produced; every dataset config had go=False."
+    embed_dim = len(rows[0]["cls_embedding"])
+    assert all(len(row["cls_embedding"]) == embed_dim for row in rows), (
+        f"Ragged cls_embedding; expected every row to have {embed_dim} dims."
+    )
+
+    schema = make_schema(cfg.save_heatmaps, embed_dim)
+    df = pl.DataFrame(rows, schema=schema)
+    assert len(df.columns) == len(schema), (
+        f"Column count mismatch: {len(df.columns)} != {len(schema)}"
     )
     cfg.out_fpath.parent.mkdir(parents=True, exist_ok=True)
     df.write_parquet(cfg.out_fpath)
