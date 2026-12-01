@@ -50,12 +50,15 @@ def _grouped_split(cfg: Config) -> pl.DataFrame:
     df = pl.read_json(cfg.annotations)
 
     # Create group-level statistics dataframe
-    group_stats = df.group_by(["rel_group_img_path", "taxon_id"]).agg(
-        pl.len().alias("n_beetles")
-    )
+    # maintain_order is load-bearing: the loop below accumulates val_group_imgs, so the
+    # split depends on taxon iteration order. Without it polars returns groups in a
+    # nondeterministic order and the split is redrawn on every process start.
+    group_stats = df.group_by(
+        ["rel_group_img_path", "taxon_id"], maintain_order=True
+    ).agg(pl.len().alias("n_beetles"))
 
     # Add taxon-level group counts
-    taxon_group_counts = group_stats.group_by("taxon_id").agg(
+    taxon_group_counts = group_stats.group_by("taxon_id", maintain_order=True).agg(
         pl.col("rel_group_img_path").n_unique().alias("n_groups")
     )
 
@@ -204,14 +207,23 @@ class Dataset(utils.Dataset):
 
         self.logger = logging.getLogger("biorepo-ds")
 
-        # do not include annotations with more than 2 points
+        # do not include annotations where any measurement has an unexpected number of
+        # points, except elytra_width with 4 points (middle 2 will be discarded on load)
         if cfg.split != "unlabeled":
+
+            def _valid_measurements(measurements: list) -> bool:
+                for m in measurements:
+                    n = len(m["polyline"])
+                    if n == 2:
+                        continue
+                    if m["measurement_type"] == "elytra_width" and n == 4:
+                        continue
+                    return False
+                return True
+
             self.df = self.df.filter(
                 pl.col("measurements").map_elements(
-                    lambda measurements: all(
-                        len(m["polyline"]) == 2 for m in measurements
-                    ),
-                    return_dtype=pl.Boolean,
+                    _valid_measurements, return_dtype=pl.Boolean
                 )
             )
 
@@ -269,7 +281,8 @@ class Dataset(utils.Dataset):
             if measurement["measurement_type"] == "elytra_length":
                 elytra_length = measurement["polyline"]
             if measurement["measurement_type"] == "elytra_width":
-                elytra_width = measurement["polyline"]
+                pts = measurement["polyline"]
+                elytra_width = [pts[0], pts[-1]] if len(pts) == 4 else pts
             if measurement["measurement_type"] == "scalebar":
                 scalebar = measurement["polyline"]
 

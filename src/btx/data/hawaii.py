@@ -115,12 +115,15 @@ def _grouped_split(cfg: Config) -> pl.DataFrame:
     df = pl.read_json(cfg.annotations)
 
     # Create group-level statistics dataframe
-    group_stats = df.group_by(["group_img_basename", "taxon_id"]).agg(
-        pl.len().alias("n_beetles")
-    )
+    # maintain_order is load-bearing: the loop below accumulates val_group_imgs, so the
+    # split depends on taxon iteration order. Without it polars returns groups in a
+    # nondeterministic order and the split is redrawn on every process start.
+    group_stats = df.group_by(
+        ["group_img_basename", "taxon_id"], maintain_order=True
+    ).agg(pl.len().alias("n_beetles"))
 
     # Add taxon-level group counts
-    taxon_group_counts = group_stats.group_by("taxon_id").agg(
+    taxon_group_counts = group_stats.group_by("taxon_id", maintain_order=True).agg(
         pl.col("group_img_basename").n_unique().alias("n_groups")
     )
 
