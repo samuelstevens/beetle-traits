@@ -47,6 +47,10 @@ class Config:
     """Random seed for sampling."""
     all: bool = False
     """Visualize all predictions instead of sampling n."""
+    crops: bool = False
+    """Treat results as run_crops output: keyed by stem, scalebar_pts in crop-pixel coords, with crop_fpath."""
+    keys: tuple[str, ...] = ()
+    """If set, visualize only these specific result keys instead of sampling."""
 
 
 @beartype.beartype
@@ -106,6 +110,40 @@ def visualize_one(img_fpath: str, record: dict, out_dpath: pathlib.Path) -> None
 
 
 @beartype.beartype
+def visualize_crop_one(stem: str, record: dict, out_dpath: pathlib.Path) -> None:
+    """Draw the predicted scalebar line directly on a pre-made crop (run_crops output)."""
+    crop_fpath = pathlib.Path(record["crop_fpath"])
+    if not crop_fpath.exists():
+        logger.warning("Crop not found: '%s'", crop_fpath)
+        return
+
+    pts = record["scalebar_pts"]  # [[x0,y0],[x1,y1]] in crop-pixel coords
+    px_per_cm = record["px_per_cm"]
+
+    with Image.open(crop_fpath) as im:
+        crop = im.convert("RGB")
+    draw = ImageDraw.Draw(crop)
+
+    p0, p1 = tuple(pts[0]), tuple(pts[1])
+    draw.line([p0, p1], fill=(0, 220, 255), width=6)
+    r = 8
+    for px, py in (p0, p1):
+        draw.ellipse([px - r, py - r, px + r, py + r], fill=(0, 220, 255))
+
+    label = f"{px_per_cm:.1f} px/cm"
+    try:
+        font = ImageFont.truetype("/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf", 28)
+    except OSError:
+        font = ImageFont.load_default()
+    draw.rectangle([0, 0, 240, 38], fill=(0, 0, 0))
+    draw.text((4, 4), label, fill=(255, 255, 255), font=font)
+
+    out_fpath = out_dpath / f"{stem}_pred.jpg"
+    crop.save(out_fpath, quality=90)
+    logger.info("Saved '%s'", out_fpath)
+
+
+@beartype.beartype
 def main(cfg: Config) -> None:
     logging.basicConfig(level=logging.INFO, format=log_format)
 
@@ -114,17 +152,23 @@ def main(cfg: Config) -> None:
         results: dict[str, dict] = json.load(fd)
     logger.info("Loaded %d results from '%s'", len(results), cfg.results_fpath)
 
-    keys = sorted(results.keys())
-    if cfg.all:
-        sample_keys = keys
+    if cfg.keys:
+        missing = [k for k in cfg.keys if k not in results]
+        assert not missing, f"Keys not found in results: {missing}"
+        sample_keys = list(cfg.keys)
+    elif cfg.all:
+        sample_keys = sorted(results.keys())
     else:
         rng = random.Random(cfg.seed)
-        sample_keys = rng.sample(keys, min(cfg.n, len(keys)))
+        sample_keys = rng.sample(sorted(results.keys()), min(cfg.n, len(results)))
     logger.info("Visualizing %d samples", len(sample_keys))
 
     cfg.out_dpath.mkdir(parents=True, exist_ok=True)
     for key in sample_keys:
-        visualize_one(key, results[key], cfg.out_dpath)
+        if cfg.crops:
+            visualize_crop_one(key, results[key], cfg.out_dpath)
+        else:
+            visualize_one(key, results[key], cfg.out_dpath)
 
     logger.info("Done. Output in '%s'", cfg.out_dpath)
 
