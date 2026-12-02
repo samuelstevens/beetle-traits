@@ -1,5 +1,11 @@
 ---
-license: other # TODO: pick with PI/co-authors. Both checkpoints contain DINOv3 backbone weights, which are under Meta's DINOv3 License; the license chosen here must be compatible with it.
+# TODO: confirm with the Imageomics Senior Data Scientist. Both checkpoints contain Meta's DINOv3 weights, which can only be redistributed under the DINOv3 License (section 1.b.i), so this assumes the full checkpoints are released under it, with a copy in LICENSE.md.
+license: other
+license_name: dinov3-license
+license_link: LICENSE.md
+base_model:
+- facebook/dinov3-vitb16-pretrain-lvd1689m
+- facebook/dinov3-vits16-pretrain-lvd1689m
 language:
 - en
 tags:
@@ -47,12 +53,13 @@ Both models use the same architecture, in the style of ViTPose: a frozen DINOv3 
 
 - **Developed by:** Nathan Cain and Sam Stevens
 - **Model type:** Keypoint / landmark localization (heatmap regression) on a frozen vision transformer
-- **License:** TODO (see note in metadata)
+- **License:** [DINOv3 License](LICENSE.md). The checkpoints contain Meta's DINOv3 backbone weights, which may only be redistributed under that license; by using these files you agree to its terms, including its restrictions on prohibited uses. The code in the GitHub repository is licensed separately (TODO).
 - **Fine-tuned from model:** DINOv3 ViT-B/16 (elytra model) and DINOv3 ViT-S/16 (scale-bar model). The backbones are frozen; only the decoder heads were trained.
 
 ### Model Sources
 
 - **Repository:** https://github.com/samuelstevens/beetle-traits
+- **Model:** TODO: https://huggingface.co/imageomics/beetle-elytra-length-predictor (placeholder name)
 - **Paper:** TODO (link once available)
 
 ## Uses
@@ -96,34 +103,33 @@ cd beetle-traits
 uv sync   # Python 3.12; JAX with CUDA 12
 ```
 
-Download an DINOv3 Equinox checkpoint.
+The released checkpoints are self-contained: no separate DINOv3 download is needed. `measure.py` downloads the checkpoint from this repository on first use; pass `--ckpt-fpath` to use a local file instead.
 
-Measuring one beetle crop:
+`measure.py` runs a checkpoint over a folder of images (searched recursively) and writes one CSV row per image:
+
+```sh
+# Single-beetle crops -> length_px, width_px, line endpoints, mean_entropy
+uv run measure.py --imgs-dpath beetle_crops/ --out-fpath lengths.csv
+
+# Scale-bar crops -> px_per_cm, bar endpoints
+uv run measure.py --kind scalebar --imgs-dpath scalebar_crops/ --out-fpath px_per_cm.csv
+```
+
+Coordinates are in each input image's own pixels. Divide a beetle's `length_px` and `width_px` by the `px_per_cm` of the tray it came from to get centimeters. Joining beetles to trays depends on how your crops are named, so the script leaves it to you. `mean_entropy` measures heatmap uncertainty: higher means less certain, and it's useful for picking predictions to review by hand.
+
+### Input requirements
+
+- **Beetle crops:** one pinned ground beetle per image, photographed from above on a plain tray background, whole beetle in frame. Any size and orientation; crops are resized to 256 x 256 without keeping the aspect ratio.
+- **Scale-bar crops:** a tight crop around a scale bar spanning exactly 1 cm, from the same tray image and at the same resolution as that tray's beetle crops.
+- **Formats:** png, jpg or tif.
+
+The GitHub README describes the output columns in full.
+
+To load a checkpoint directly in Python:
 
 ```python
-import jax, numpy as np
-from PIL import Image
-import btx.modeling, btx.objectives.heatmap as hm
-
-MEAN, STD = np.array([0.485, 0.456, 0.406]), np.array([0.229, 0.224, 0.225])
-
-def load(fpath, size):
-    im = Image.open(fpath).convert("RGB")
-    arr = np.asarray(im.resize((size, size), Image.Resampling.BILINEAR), dtype=np.float32)
-    return (arr / 255.0 - MEAN) / STD, im.size  # resize ignores aspect ratio, as in training
-
-def predict(model, obj_cfg, fpath):
-    x, (w, h) = load(fpath, obj_cfg.image_size)
-    pts = np.asarray(hm.heatmaps_to_coords(model(jax.numpy.asarray(x, dtype=jax.numpy.float32)), cfg=obj_cfg))
-    return pts * np.array([w / obj_cfg.image_size, h / obj_cfg.image_size])  # [line, endpoint, (x, y)] in original pixels
-
-elytra, _, elytra_cfg = btx.modeling.load_ckpt("elytra-keypoints.eqx")
-scalebar, _, scalebar_cfg = btx.modeling.load_ckpt("scalebar.eqx")
-
-beetle = predict(elytra, elytra_cfg, "beetle_crop.png")    # line 0 = width, line 1 = length
-bar = predict(scalebar, scalebar_cfg, "scalebar_crop.png")  # line 0 = scale bar; line 1 is unused
-px_per_cm = np.linalg.norm(bar[0, 1] - bar[0, 0])
-width_cm, length_cm = np.linalg.norm(beetle[:, 1] - beetle[:, 0], axis=-1) / px_per_cm
+import btx.modeling
+model, model_cfg, objective_cfg = btx.modeling.load_ckpt("elytra-keypoints.eqx")
 ```
 
 For batched inference over a dataset (with per-specimen entropy and CLS embeddings saved to Parquet), see `inference.py` and `src/btx/scalebar_infer.py` in the repository. The sweeps that produced the paper's measurements are in `docs/experiments/019-full-measurements/sweeps/` and `docs/experiments/018-scalebar-recrop/sweeps/`.
@@ -187,7 +193,7 @@ Ground-truth endpoints are rendered as 2-D Gaussians on the heatmap grid (sigma 
 
 #### Testing Data
 
-The elytra model is evaluated on the held-out NEON Biorepository validation trays (594 specimens in this run's validation draw), which do not share trays with the training data. The scale-bar model is evaluated on 15 held-out scale bars.
+The elytra model is evaluated on the held-out NEON Biorepository validation trays (594 specimens in this run's validation draw at training time; 656 in the fixed split used to compare annotation rounds), which do not share trays with the training data. The scale-bar model is evaluated on 15 held-out scale bars.
 
 #### Factors
 
@@ -219,7 +225,7 @@ Effect of the active-learning annotations on elytra length error:
 | after round 1 | 2.55% |
 | after round 2 | 2.29% |
 
-These runs also differ in learning rate, schedule, and number of training steps, so they are not a controlled ablation, and the improvement cannot be attributed to active learning rather than to the extra annotations.
+All three runs use the same recipe (ViT-B/16, 60,000 steps, learning rate 0.01) and differ only in which BioRepo annotations they saw, evaluated on the same 656-specimen validation split (the released model scores 2.28% on it). Two caveats: there is no random-selection control, so the gain cannot be attributed to active learning rather than to having more annotations; and the released model was trained before the split was made deterministic, so a few of these validation specimens may have been in its training trays.
 
 #### Summary
 

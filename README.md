@@ -1,84 +1,144 @@
 # Beetle Traits
 
-This repo annotates beetle elytra widths and lengths from top-down specimen images of beetles.
+Measure ground beetle (Carabidae) elytra length and width from NEON Biorepository tray images.
 
-## Getting Started
+A frozen DINOv3 vision transformer with a small heatmap head finds the two endpoints of the elytra length line and the elytra width line on a crop of one beetle. A second, smaller model of the same design finds the ends of each tray's 1 cm scale bar, which converts pixel lengths to centimeters. We used the two models to measure every ground beetle in the NEON Biorepository tray images (63,927 beetles after quality review), with 2.29% mean (1.65% median) error on elytra length for held-out specimens.
 
-Clone the repo.
+- **Models:** TODO: `https://huggingface.co/imageomics/beetle-elytra-length-predictor` (placeholder; see `model_card.md`)
+- **Paper:** TODO
+- **Final measurements:** `docs/experiments/019-full-measurements/results/beetle_lengths_cm_clean.csv` (TODO: move to the published dataset)
 
-Then run the training script (on the login node :smiling_imp:):
-
-```sh
-uv run launch.py \
-  --tags frozen \
-  --data.hf-root /fs/scratch/PAS2136/samuelstevens/datasets/hawaii-beetles \
-  --data.no-include-polylines \
-  --val-every 10 \
-  --save-every 50 \
-  model:frozen \
-  --model.dinov3-ckpt /fs/ess/PAS2136/samuelstevens/models/dinov3-jax/dinov3_vits16.eqx
-```
-
-If nothing blows up, and you see some training logs, you're training!
-
-## Testing
-
-`just test` runs fast unit tests. `just test-all` also runs slow integration tests (e2e train-then-infer, real ViT checkpoints). The `.env` file sets `DINOV3_JAX_CKPTS` and `DINOV3_PT_CKPTS` so that conftest can find checkpoint files; `just` loads `.env` automatically via `set dotenv-load`.
-
-## Data
-
-- https://huggingface.co/datasets/imageomics/2018-NEON-beetles
-- https://huggingface.co/datasets/imageomics/Hawaii-beetles
+## Quickstart: measure your own crops
 
 ```sh
-uv run src/btx/scripts/format_hawaii.py --ignore-errors --sample-rate 5 --hf-root /fs/scratch/PAS2136/samuelstevens/datasets/hawaii-beetles/ --slurm-acct PAS2136 --slurm-partition nextgen --n-hours 4
+git clone https://github.com/samuelstevens/beetle-traits
+cd beetle-traits
+uv sync   # Python 3.12, JAX with CUDA 12 (runs on CPU too, slowly)
 ```
 
-## Workflow
+```sh
+# Folder of single-beetle crops -> length_px, width_px, line endpoints, mean_entropy
+uv run measure.py --imgs-dpath beetle_crops/ --out-fpath lengths.csv
 
-### Overview:
+# Folder of scale-bar crops -> px_per_cm, bar endpoints
+uv run measure.py --kind scalebar --imgs-dpath scalebar_crops/ --out-fpath px_per_cm.csv
+```
 
-1. Run `uv run launch.py train` with all the annotated training data.
-2. With the best checkpoint(s), run `uv run launch.py inference` to get model predictions on both labeled and unlabeled data.
-3. Run `uv run launch.py rank` to do k-means clustering on the unlabeled data and thenk rank within each cluster by model "confidence" (heatmap entropy).
-4. Annotate the group images from the previous steps.
-5. Repeat until the 95th percentile error on the validation split is below 0.3%.
+The first run downloads the released checkpoint from Hugging Face (TODO: repo not public yet). Pass `--ckpt-fpath` to use a local checkpoint instead.
 
-There are a couple knobs to turn to get to step 5 faster:
+Divide a beetle's `length_px` and `width_px` by the `px_per_cm` of its tray to get centimeters.
 
-- Better training (larger ViT, larger decoder head, better hyperparameters, training for longer, fine-tuning the ViT, etc).
-- More training data (annotate more data)
-- Better active learning (pick out data that is more likely to be helpful and to drive improvements in worst-case prediction error).
-- Change 0.3% to a larger number (only Aly can do this).
+### What your images need to look like
 
-### Details:
+The models were trained only on NEON Biorepository / CarabidImaging tray photographs, so inputs should match that setting:
 
-Here are more details for each step.
-If you feel that a detail or lesson is missing, feel free to add to this list.
+- **Beetle crops:** one pinned ground beetle per image, photographed from above (dorsal view) on a plain tray background, with the whole beetle in frame. Any size and any orientation; each crop is resized to 256 x 256 without keeping its aspect ratio, so very elongated crops are squashed.
+- **Scale-bar crops:** a tight crop around a scale bar that spans exactly 1 cm. The model assumes the bar's pixel length is the pixels-per-centimeter of the tray.
+- **Formats:** png, jpg or tif. `measure.py` searches the folder recursively.
+- **Same scale:** a beetle crop and its tray's scale-bar crop must come from the same image at the same resolution, since `px_per_cm` is in the tray image's pixels.
 
-#### Training
+Not suitable: field photos, live beetles, specimens in vials, whole tray images, non-carabid beetles. See the model card for known limitations.
 
-Write a new experiment with a config sweep file.
-Call it `train.py` just out of convention.
-Run `uv run launch.py train --sweep docs/experiments/00N-NAME/sweeps/train.py` to train a keypoint predictor with all the annotated training data.
-This will produce a `RUN_ID.eqx` file for each run.
+### Output columns
 
-#### Inference
+| `--kind elytra` | meaning |
+|---|---|
+| `img_fpath` | input image |
+| `length_px`, `width_px` | elytra length and width in the input image's pixels |
+| `length_x0` ... `width_y1` | endpoints of the two lines, in the input image's pixels |
+| `mean_entropy` | heatmap uncertainty; higher means less certain. Useful for picking predictions to check by hand. |
 
-For each `.eqx` checkpoint on disk, you can use this newly trained model to make predictions on both the labeled and unlabeled beetle images.
-You need to make a new sweep file for inference (called `inference.py` out of convention).
-Then you can run `uv run launch.py inference --sweep docs/experiments/00N-NAME/sweeps/inference.py`.
-This will produce a `RUN_ID_labeled.parquet` and `RUN_ID_unlabeled.parquet` file with predictions, [CLS] embeddings and entropy values for both labeled and unlabeled values.
+| `--kind scalebar` | meaning |
+|---|---|
+| `img_fpath` | input image |
+| `px_per_cm` | length of the 1 cm bar in pixels |
+| `x0`, `y0`, `x1`, `y1` | bar endpoints |
+| `entropy` | heatmap uncertainty |
 
-#### Ranking
+## How the pieces fit together
 
-With these predictions, you can cluster by the [CLS] embedding using k-means and rank within the clusters with heatmap entropy (a measure of the model's confidence).
-`uv run launch.py rank --sweep docs/experiments/00N-NAME/sweeps/rank.py` for the run ids that you are using.
-This will produce a ranked list of group images to annotate.
+```
+                 Hawaii-beetles (HF)        2018-NEON-beetles (HF)       NEON BioRepo tray images
+                        |                            |                    (CarabidImaging, on OSC; TODO: HF)
+          btx.scripts.download + format_hawaii       |                              |
+                        |          btx.scripts.download + format_beetlepalooza     |
+                        |                            |           TORAS annotations -> btx.scripts.format_biorepo
+                        v                            v                              v
+                  +------------------------------------------------------------------------+
+                  |  launch.py train   (frozen DINOv3 + heatmap head)                       |
+                  +------------------------------------------------------------------------+
+                        |                                              ^
+                        v                                              |  new annotations
+         launch.py inference (unlabeled pool) -> launch.py rank -> annotate 50 trays in TORAS
+                        |                        (active learning, 2 rounds)
+                        v
+             released elytra model (exp 014, zl0jp66x)
 
-#### Annotating
+  scale bars:  detect_scalebar_bboxes -> make_scalebar_clips -> train_scalebar.py -> scale-bar model (exp 013, u39iaei2)
+                                                                     |
+  final run:   format_unlabeled_biorepo (all crops) -> launch.py inference (exp 019) + scalebar inference (exp 018)
+                                                     -> 019/convert_to_cm.py -> beetle_lengths_cm_clean.csv
+```
 
+## Where each result comes from
 
+| result | value | produced by |
+|---|---|---|
+| released elytra model | `zl0jp66x` | `docs/experiments/014-include-spread-elytra/sweeps/train.py` |
+| released scale-bar model | `u39iaei2` | `docs/experiments/013-scalebar-training/sweeps/train.py` |
+| elytra length error, base annotations only | 2.92% mean | exp 020-redoing-active-learning-runs, run `95o81a04` |
+| ... after active-learning round 1 | 2.55% mean | exp 020-redoing-active-learning-runs, run `9cq18h6m` |
+| ... after round 2 (released model) | 2.29% mean, 1.65% median | `zl0jp66x`; 2.28% on the fixed 656-beetle validation split used by the 020 runs (`020-beetlepalooza-ablation/results/exp014-vitb_zl0jp66x.parquet`) |
+| elytra width error | 1.78% mean, 1.23% median | `zl0jp66x` |
+| scale-bar length error | 0.544% | TODO: no script in the repo computes this |
+| BeetlePalooza ablation | | `docs/experiments/020-beetlepalooza-ablation/analyze.py` |
+| px per cm for every tray | 3,597 trays | `docs/experiments/018-scalebar-recrop/` (`sweeps/infer_crops.py`, then `merge_px_per_cm.py`) |
+| final measurements | 63,927 beetles | `docs/experiments/019-full-measurements/` (`sweeps/inference.py`, `sweeps/inference_recrop.py`, then `convert_to_cm.py`) |
 
+The three error rows come from runs with the same recipe (ViT-B/16, 60k steps, learning rate 0.01) that differ only in which BioRepo annotations they saw. `zl0jp66x` was trained before the train/val split was made deterministic, so its validation numbers may include a few specimens from its own training trays.
 
+## Reproducing the paper
 
+Paths in the experiment configs point at copies of every input under `/fs/ess/PAS2136/cain429/beetles/` on the Ohio Supercomputer Center. Outside OSC, the NEON BioRepo images and annotations are not yet public (TODO: Hugging Face dataset), so steps 1c onward cannot be rerun yet.
+
+1. **Data**
+   1. `uv run python -m btx.scripts.download --dataset hawaii`, then `btx.scripts.format_hawaii`. The output is committed as `data/hawaii-formatted/annotations.json`.
+   2. `uv run python -m btx.scripts.download --dataset beetlepalooza`, then `btx.scripts.format_beetlepalooza`. Output committed as `data/beetlepalooza-formatted/annotations.json`.
+   3. BioRepo: `btx.scripts.format_biorepo` turns TORAS exports into annotation files. Its docstring lists the exact inputs for the base set and both active-learning rounds.
+2. **Elytra model:** `uv run launch.py train --sweep docs/experiments/014-include-spread-elytra/sweeps/train.py --slurm-acct ... --slurm-partition ...`
+3. **Scale-bar model:** build training clips with `btx.scripts.detect_scalebar_bboxes` and `btx.scripts.make_scalebar_clips`, then `uv run python train_scalebar.py --sweep docs/experiments/013-scalebar-training/sweeps/train.py`.
+4. **Active learning** (how the round 1 and round 2 annotations were chosen): `btx.scripts.format_unlabeled_biorepo` lists the unlabeled pool, `launch.py inference` scores it, and `launch.py rank` picks the trays to annotate (experiments 005 and 009).
+5. **Final measurements:** experiment 018 (scale bars for every tray), then experiment 019 (elytra for every beetle and the conversion to centimeters).
+
+Checkpoints from training contain the DINOv3 backbone's architecture in their header and load without the original DINOv3 file. Older checkpoints can be converted with `btx.scripts.add_vit_cfg`.
+
+## Repository layout
+
+| path | contents |
+|---|---|
+| `src/btx/` | models (`modeling/`), training objectives (`objectives/`), datasets and augmentation (`data/`), scale-bar training and inference |
+| `src/btx/scripts/` | data download and formatting, scale-bar clip preparation, checkpoint conversion |
+| `train.py`, `inference.py`, `rank.py` | elytra model training, batch inference to Parquet, active-learning tray selection; run through `launch.py` |
+| `train_scalebar.py` | scale-bar model training |
+| `measure.py` | folder of crops -> CSV, for using the released models |
+| `docs/experiments/NNN-name/` | one folder per experiment: sweep configs, analysis notebooks (marimo), results |
+| `data/` | formatted Hawaii and BeetlePalooza annotations |
+| `tests/` | unit and integration tests |
+
+## Development
+
+- `just test` runs fast unit tests; `just test-all` also runs slow integration tests (end-to-end train then infer, real ViT checkpoints). The `.env` file sets `DINOV3_JAX_CKPTS` and `DINOV3_PT_CKPTS` so the tests can find DINOv3 checkpoints.
+- `just fmt` and `just lint` format and lint with ruff.
+- DINOv3 weights were converted from Meta's PyTorch release to Equinox with `uv run --with torch src/btx/modeling/dinov3.py --dinov3-ckpt <file.pth> --dump-to <dir>`.
+
+## Citation
+
+TODO: BibTeX for the paper and the software release (DOI from Zenodo). Please also cite DINOv3 (Simeoni et al., 2025) and the Hawaii-beetles and 2018-NEON-beetles datasets.
+
+## License
+
+TODO: code license. The released checkpoints contain Meta's DINOv3 weights and are subject to the DINOv3 License.
+
+## Acknowledgements
+
+This work was supported by the [Imageomics Institute](https://imageomics.org), which is funded by the US National Science Foundation's Harnessing the Data Revolution (HDR) program under [Award #2118240](https://www.nsf.gov/awardsearch/showAward?AWD_ID=2118240) (Imageomics: A New Frontier of Biological Information Powered by Knowledge-Guided Machine Learning). Any opinions, findings and conclusions or recommendations expressed in this material are those of the author(s) and do not necessarily reflect the views of the National Science Foundation. Computing resources were provided by the Ohio Supercomputer Center.
