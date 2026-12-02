@@ -1,6 +1,6 @@
 # TODO before the first release: set version and date-released, check the author list and order, and add ORCIDs. After Zenodo mints the DOI, uncomment doi (use the version-agnostic DOI) and add the release commit under identifiers.
 cff-version: 1.2.0
-message: "If you use this software, please cite it as below, and also cite the associated paper (see README)."
+message: "If you use this software, please cite it as below."
 title: "Beetle Traits: measuring ground beetle elytra from NEON Biorepository tray images"
 type: software
 authors:

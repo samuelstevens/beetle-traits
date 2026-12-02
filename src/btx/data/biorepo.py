@@ -194,8 +194,13 @@ class Dataset(utils.Dataset):
     def __init__(self, cfg: Config):
         self._cfg = cfg
         if cfg.split == "unlabeled":
+            msg = f"BioRepo unlabeled CSV not found: '{cfg.unlabeled_annotations}'. Make one with btx.scripts.format_unlabeled_biorepo."
+            assert cfg.unlabeled_annotations.is_file(), msg
             self.df = pl.read_csv(cfg.unlabeled_annotations)
         else:
+            for fpath in (cfg.annotations, cfg.training_annotations):
+                msg = f"BioRepo annotations not found: '{fpath}'. See 'Retraining' in the README for where the BioRepo annotations live."
+                assert fpath.is_file(), msg
             df = _grouped_split(cfg)
             train_df = _just_training_split(cfg)
             if not train_df.is_empty():

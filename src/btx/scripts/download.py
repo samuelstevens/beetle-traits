@@ -1,6 +1,6 @@
-"""Download a training dataset from Hugging Face, pinned to the revision the paper used.
+"""Download a training dataset from Hugging Face, pinned to the revision the released models were trained on.
 
-Each dataset is pinned to the commit cited in the paper, so reruns fetch exactly the same files. Downloads resume: rerunning skips files that are already complete, and transient errors (rate limits, 5xx, timeouts) are retried with backoff.
+Each dataset is pinned to a fixed commit, so reruns fetch exactly the same files. Downloads resume: rerunning skips files that are already complete, and transient errors (rate limits, 5xx, timeouts) are retried with backoff.
 
 USAGE:
 ------
@@ -30,7 +30,7 @@ logger = logging.getLogger("download")
 class Source:
     repo_id: str
     revision: str
-    """Full commit SHA. Matches the revision cited in the paper."""
+    """Full commit SHA of the dataset revision used for the released models."""
     allow_patterns: tuple[str, ...] | None
     """Files to fetch; None fetches the whole repo."""
     default_dpath: pathlib.Path

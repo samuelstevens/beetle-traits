@@ -2,7 +2,7 @@
 
 Walks `<crops_dpath>/<tray>/<tray>_<N>.png`, where N is the beetle's position in the tray, and joins taxon metadata from allIndividuals.csv by (tray, Order == N). No template matching and no renaming: positions come from the filenames.
 
-Used twice in the paper's pipeline (inputs under /fs/ess/PAS2136/CarabidImaging):
+Used twice in the pipeline behind the released models (inputs under /fs/ess/PAS2136/CarabidImaging):
 - Active learning: the unlabeled pool the uncertainty ranking ran over. Defaults: `Output/cropped_images`, tray paths included (`add_scalebar_to_unlabeled.py` joins on them), beetles without metadata dropped, optionally excluding already-labeled beetles with --labeled-annotations.
 - Final measurements (experiment 019): every finalized crop. Run with --crops-dpath .../Output-Finalized/Cropped/cropped --group-images-dpath None --keep-without-metadata, optionally --groups-fpath to re-run only re-cropped trays.
 

@@ -60,11 +60,10 @@ Both models use the same architecture, in the style of ViTPose: a frozen DINOv3 
 
 - **Repository:** https://github.com/samuelstevens/beetle-traits
 - **Model:** TODO: https://huggingface.co/imageomics/beetle-elytra-length-predictor (placeholder name)
-- **Paper:** TODO (link once available)
 
 ## Uses
 
-These models are intended to measure elytra length and width of ground beetles in images taken in the museum-tray style: pinned specimens photographed from above on a tray with a 1 cm scale bar. They were built to produce the trait measurements analyzed in the associated paper; we release them mainly so those measurements can be reproduced and audited.
+These models are intended to measure elytra length and width of ground beetles in images taken in the museum-tray style: pinned specimens photographed from above on a tray with a 1 cm scale bar. They were built to measure every ground beetle in the NEON Biorepository tray images; we release them mainly so those measurements can be reproduced and audited.
 
 ### Direct Use
 
@@ -132,7 +131,9 @@ import btx.modeling
 model, model_cfg, objective_cfg = btx.modeling.load_ckpt("elytra-keypoints.eqx")
 ```
 
-For batched inference over a dataset (with per-specimen entropy and CLS embeddings saved to Parquet), see `inference.py` and `src/btx/scalebar_infer.py` in the repository. The sweeps that produced the paper's measurements are in `docs/experiments/019-full-measurements/sweeps/` and `docs/experiments/018-scalebar-recrop/sweeps/`.
+For batched inference over a dataset (with per-specimen entropy and CLS embeddings saved to Parquet), see `inference.py` and `src/btx/scalebar_infer.py` in the repository. The sweeps that produced the full-collection measurements are in `docs/experiments/019-full-measurements/sweeps/` and `docs/experiments/018-scalebar-recrop/sweeps/`.
+
+**Retraining** uses the recipes in the repository's `configs/` folder and needs the pretrained DINOv3 backbones, which you must request and download from Meta yourself (https://ai.meta.com/resources/models-and-libraries/dinov3-downloads/) and convert to Equinox. The NEON BioRepo training images are not public yet. See "Retraining" in the GitHub README for the full steps.
 
 ## Training Details
 
@@ -153,7 +154,7 @@ The active-learning annotations come from two rounds. In each round, the current
 
 The scale-bar model was trained on 58 annotated scale bars and validated on 15. Each is a crop around the bar, taken from NEON Biorepository tray images.
 
-TODO: fill in the active-learning tray count, and check all counts against the frozen annotation files the paper uses.
+TODO: fill in the active-learning tray count, and check all counts against the final annotation files.
 
 ### Training Procedure
 
@@ -197,7 +198,7 @@ The elytra model is evaluated on the held-out NEON Biorepository validation tray
 
 #### Factors
 
-The paper's analyses also break errors down by genus and by whether a species appeared in training.
+Errors vary by genus and are higher for species not seen in training (see Bias, Risks, and Limitations).
 
 #### Metrics
 
@@ -259,7 +260,7 @@ Python 3.12, JAX (CUDA 12), Equinox, Optax, and Grain, with dependencies managed
 
 ## Citation
 
-TODO: add BibTeX for the paper and for this model (with DOI once generated).
+TODO: add the DOI once generated.
 
 ```
 @software{TODO,
