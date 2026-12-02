@@ -28,7 +28,7 @@ _CKPT_FPATH = pathlib.Path(
     "/users/PAS2136/cain429/projects/beetle-traits/checkpoints/exp013/u39iaei2/model.eqx"
 )
 _BBOXES_FPATH = pathlib.Path(
-    "/fs/scratch/PAS2136/cain429/beetle-traits/scalebar_recrop/bboxes.json"
+    "/fs/ess/PAS2136/cain429/beetles/beetle-traits/scalebar_recrop/bboxes.json"
 )
 _OUT_FPATH = pathlib.Path("docs/experiments/018-scalebar-recrop/results/px_per_cm.json")
 

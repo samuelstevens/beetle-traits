@@ -28,9 +28,9 @@ logger = logging.getLogger("add-scalebar-to-unlabeled")
 _ROOT = pathlib.Path("docs/experiments/013-scalebar-training")
 _JSON_FPATH = _ROOT / "results" / "fdpj3qnm_px_per_cm.json"
 _CSV_FPATH = pathlib.Path(
-    "/fs/scratch/PAS2136/cain429/all_unlabeled_biorepo_annotations.csv"
+    "/fs/ess/PAS2136/cain429/beetles/all_unlabeled_biorepo_annotations.csv"
 )
-_OUT_FPATH = pathlib.Path("/fs/scratch/PAS2136/cain429/unlabeled_with_scalebar.csv")
+_OUT_FPATH = pathlib.Path("/fs/ess/PAS2136/cain429/beetles/unlabeled_with_scalebar.csv")
 
 
 def main() -> None:

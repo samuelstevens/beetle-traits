@@ -26,7 +26,7 @@ DINO_CKPT_FPATH = pathlib.Path(
     "/fs/ess/PAS2136/samuelstevens/models/dinov3-jax/dinov3_vits16.eqx"
 )
 CLIPS_JSON = pathlib.Path(
-    "/fs/scratch/PAS2136/cain429/beetle-traits/scalebar_clips/clips.json"
+    "/fs/ess/PAS2136/cain429/beetles/beetle-traits/scalebar_clips/clips_ess.json"
 )
 
 

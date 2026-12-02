@@ -14,15 +14,15 @@ BEETLEPALOOZA_HF_ROOT = pathlib.Path(
     "/fs/ess/PAS2136/samuelstevens/datasets/beetlepalooza-beetles"
 )
 BEETLEPALOOZA_ANN_FPATH = pathlib.Path("data/beetlepalooza-formatted/annotations.json")
-BIOREP_HF_ROOT = pathlib.Path("/fs/scratch/PAS2136/cain429/Subset-Exp")
+BIOREP_HF_ROOT = pathlib.Path("/fs/ess/PAS2136/cain429/beetles/Subset-Exp")
 BIOREP_ANN_FPATH = pathlib.Path(
-    "/fs/scratch/PAS2136/cain429/biorepo-formatted/annotations.json"
+    "/fs/ess/PAS2136/cain429/beetles/biorepo-formatted/annotations.json"
 )
 BIOREPO_UNLABELED_ANNOTATIONS = pathlib.Path(
-    "/fs/scratch/PAS2136/cain429/unlabeled_biorepo_annotations.csv"
+    "/fs/ess/PAS2136/cain429/beetles/unlabeled_biorepo_annotations.csv"
 )
 BIOREPO_ROUND2_ANN_FPATH = pathlib.Path(
-    "/fs/scratch/PAS2136/cain429/active_learning_round2/round2/annotations.json"
+    "/fs/ess/PAS2136/cain429/beetles/active_learning_round2/round2/annotations.json"
 )
 
 DINO_CKPT_FPATH = pathlib.Path(

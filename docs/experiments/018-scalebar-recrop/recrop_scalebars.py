@@ -51,11 +51,11 @@ class Config:
     final_images_dpath: pathlib.Path = _FINAL_IMAGES_DPATH
     """Root holding the original full-resolution group images."""
     out_bboxes_fpath: pathlib.Path = pathlib.Path(
-        "/fs/scratch/PAS2136/cain429/beetle-traits/scalebar_recrop/bboxes.json"
+        "/fs/ess/PAS2136/cain429/beetles/beetle-traits/scalebar_recrop/bboxes.json"
     )
     """Output bboxes.json keyed by absolute image path."""
     crops_dpath: pathlib.Path = pathlib.Path(
-        "/fs/scratch/PAS2136/cain429/beetle-traits/scalebar_recrop/crops"
+        "/fs/ess/PAS2136/cain429/beetles/beetle-traits/scalebar_recrop/crops"
     )
     """Directory for QC crop PNGs."""
     save_crops: bool = True

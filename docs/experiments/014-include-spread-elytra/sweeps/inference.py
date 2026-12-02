@@ -2,15 +2,15 @@
 
 import pathlib
 
-BIOREPO_ROOT = pathlib.Path("/fs/scratch/PAS2136/cain429/Subset-Exp")
+BIOREPO_ROOT = pathlib.Path("/fs/ess/PAS2136/cain429/beetles/Subset-Exp")
 BIOREPO_ANN_FPATH = pathlib.Path(
-    "/fs/scratch/PAS2136/cain429/biorepo-formatted/annotations.json"
+    "/fs/ess/PAS2136/cain429/beetles/biorepo-formatted/annotations.json"
 )
-BIOREPO_UNLABELED_ANN_FPATH = pathlib.Path("/fs/scratch/PAS2136/cain429/unlabeled_with_scalebar.csv")
+BIOREPO_UNLABELED_ANN_FPATH = pathlib.Path("/fs/ess/PAS2136/cain429/beetles/unlabeled_with_scalebar.csv")
 
 RUN_IDS = ["zl0jp66x"]
 
-OUT_DPATH = pathlib.Path("/fs/scratch/PAS2136/cain429/beetle-traits/exp014")
+OUT_DPATH = pathlib.Path("/fs/ess/PAS2136/cain429/beetles/beetle-traits/exp014")
 
 SLURM = {
     "slurm_acct": "PAS2136",

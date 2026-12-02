@@ -4,9 +4,7 @@ Same checkpoint and settings as inference.py, but the unlabeled CSV is restricte
 to the trays listed in results/recrop_groups.txt (re-cropped and re-ordered on
 2026-08-14, so their rows in the June parquet are stale). Build that CSV with:
 
-    uv run python docs/experiments/019-full-measurements/format_finalized_beetles.py \
-        --cfg.groups-fpath docs/experiments/019-full-measurements/results/recrop_groups.txt \
-        --cfg.out-fpath /fs/scratch/PAS2136/cain429/beetle-traits/finalized_beetles_recrop.csv
+    uv run python -m btx.scripts.format_unlabeled_biorepo --crops-dpath /fs/ess/PAS2136/CarabidImaging/Output-Finalized/Cropped/cropped --group-images-dpath None --keep-without-metadata --groups-fpath docs/experiments/019-full-measurements/results/recrop_groups.txt --out-fpath /fs/ess/PAS2136/cain429/beetles/beetle-traits/finalized_beetles_recrop.csv
 
 convert_to_cm.py reads this parquet after the full one; any group present here
 replaces all of its rows from the earlier parquet.
@@ -19,12 +17,12 @@ import pathlib
 
 # Unused for the "unlabeled" split (only unlabeled_annotations is read) but kept
 # to satisfy the BioRepo config shape.
-BIOREPO_ROOT = pathlib.Path("/fs/scratch/PAS2136/cain429/Subset-Exp")
+BIOREPO_ROOT = pathlib.Path("/fs/ess/PAS2136/cain429/beetles/Subset-Exp")
 BIOREPO_ANN_FPATH = pathlib.Path(
-    "/fs/scratch/PAS2136/cain429/biorepo-formatted/annotations.json"
+    "/fs/ess/PAS2136/cain429/beetles/biorepo-formatted/annotations.json"
 )
 UNLABELED_ANN_FPATH = pathlib.Path(
-    "/fs/scratch/PAS2136/cain429/beetle-traits/finalized_beetles_recrop.csv"
+    "/fs/ess/PAS2136/cain429/beetles/beetle-traits/finalized_beetles_recrop.csv"
 )
 
 RUN_ID = "zl0jp66x"
