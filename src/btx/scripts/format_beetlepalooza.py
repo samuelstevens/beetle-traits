@@ -79,7 +79,7 @@ log_format = "[%(asctime)s] [%(levelname)s] [%(name)s] %(message)s"
 @dataclasses.dataclass(frozen=True)
 class Config:
     hf_root: pathlib.Path = pathlib.Path("./data/beetlepalooza/individual_specimens")
-    """Where you dumped data when using download_beetlepalooza.py."""
+    """Where you dumped data when using `btx.scripts.download --dataset beetlepalooza`."""
 
     resized_root: pathlib.Path = pathlib.Path(
         "./data/beetlepalooza/group_images_resized"

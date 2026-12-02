@@ -80,7 +80,7 @@ log_format = "[%(asctime)s] [%(levelname)s] [%(name)s] %(message)s"
 @dataclasses.dataclass(frozen=True)
 class Config:
     hf_root: pathlib.Path = pathlib.Path("./data/hawaii")
-    """Where you dumped data when using download_hawaii.py."""
+    """Where you dumped data when using `btx.scripts.download --dataset hawaii`."""
 
     log_to: pathlib.Path = pathlib.Path("./logs")
     """Where to save submitit/slurm logs."""

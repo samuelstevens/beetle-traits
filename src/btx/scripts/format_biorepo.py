@@ -1,36 +1,26 @@
-"""
-Format and validate beetle position annotations from biorepo group images.
+"""Format NEON BioRepo TORAS annotations into the annotations.json that `btx.data.biorepo` reads.
 
-This script processes beetle collections by:
-1. Template matching individual beetles on group images to find their spatial locations
-2. Grouping beetles into rows and inferring correct positions (top-to-bottom, left-to-right)
-3. Renaming individual beetle files to match inferred positions
-4. Creating measurement annotations with taxon info and measurement coordinates
-5. Validating all annotations ensure coordinates stay within image bounds
-6. Generating validation statistics and outputting validated annotations
+For each tray (group image) in a TORAS export, this script:
+1. Template-matches every individual beetle crop onto the tray image to find where it sits.
+2. Groups beetles into rows and infers their positions (rows top to bottom, left to right within a row), which is the order annotators followed in TORAS.
+3. Renames crop files whose filename position disagrees with the inferred one (skipped with --dry-run).
+4. Converts each beetle's TORAS polylines from tray coordinates to crop coordinates and attaches taxon metadata.
+5. Drops beetles with missing taxon info, missing crops, or measurements outside the crop, then writes annotations.json and validation_stats.json.
 
-INPUTS:
-- Group images (PNG): Original images with multiple beetles
-- Individual beetles (PNG): Pre-extracted individual beetle images
-- Beetle metadata (CSV): Scientific names and taxon IDs
-- TORAS annotations (JSON): Manual measurements with coordinates
+With --existing-annotations-fpath, trays already in that file are skipped and the new beetles are appended to it, which is how the active-learning rounds were added.
 
-OUTPUTS:
-- annotations.json: Validated beetle annotations with measurements and metadata
-- validation_stats.json: Statistics on validation results and data quality
+How the released annotation files were made (inputs archived under /fs/ess/PAS2136/cain429/beetles/):
+- Base set, first 78 trays (666 beetles): --root Subset-Exp --group-images-dpath Subset-Exp/Images --individuals-dpath Subset-Exp/Output --metadata-csv Subset-Exp/allIndividuals_subset.csv --toras-anns Subset-Exp/completed_annotations.json. This produces 667 beetles; the archived file omits position 1 of Calosoma_affine-Btray-Y2014-NEON.BET.D10.001032-NEON.BET.D10.002551, which was removed by hand after this step (reason not recorded).
+- Base set, 6 more trays (138 beetles): CarabidImaging defaults, --toras-anns coco_anns.json, appended to the base file.
+- Active learning round 1 (324): CarabidImaging defaults, --toras-anns active_learning_round1/coco_anns.json.
+- Active learning round 2 (617, total 941): as round 1 with active_learning_round2/coco_anns.json, appended to the round-1 file.
 
 USAGE:
 ------
-Local execution:
-  python -m btx.scripts.format_biorepo
-
-With Slurm (parallel processing):
-  python -m btx.scripts.format_biorepo --slurm-acct=YOUR_ACCOUNT --slurm-partition=parallel
-
-Custom paths:
-  python -m btx.scripts.format_biorepo --biorepo-dir=./data/biorepo --dump-to=./data/biorepo-formatted
-
-All parameters are configurable via command line (see Config class for available options).
+  uv run python -m btx.scripts.format_biorepo --toras-anns coco_anns.json --dump-to data/biorepo-formatted
+  uv run python -m btx.scripts.format_biorepo --toras-anns round2.json --existing-annotations-fpath round1/annotations.json --dump-to round2/
+  uv run python -m btx.scripts.format_biorepo ... --dry-run   # never rename files on disk
+  uv run python -m btx.scripts.format_biorepo ... --slurm-acct PAS2136 --slurm-partition nextgen
 """
 
 import dataclasses
@@ -38,7 +28,9 @@ import gc
 import json
 import logging
 import pathlib
+import re
 import time
+import traceback
 
 import beartype
 import numpy as np
@@ -52,71 +44,6 @@ import btx.helpers
 
 log_format = "[%(asctime)s] [%(levelname)s] [%(name)s] %(message)s"
 logger = logging.getLogger("format-biorepo")
-
-
-@beartype.beartype
-@dataclasses.dataclass(frozen=True)
-class Config:
-    biorepo_dir: pathlib.Path = pathlib.Path("./data/biorepo")
-    """Where biorepo data is stored."""
-
-    dump_to: pathlib.Path = pathlib.Path("./data/biorepo-formatted")
-    """Where to save formatted data."""
-
-    toras_anns: pathlib.Path = pathlib.Path("./data/biorepo/completed_annotations")
-    """Where the toras annotations are stored"""
-
-    @property
-    def images_dir(self) -> pathlib.Path:
-        """Where group images are stored."""
-        return self.biorepo_dir / "Images"
-
-    @property
-    def output_dir(self) -> pathlib.Path:
-        """Where individual beetle images are stored."""
-        return self.biorepo_dir / "Output"
-
-    @property
-    def viz_output_dir(self) -> pathlib.Path:
-        """Where to save visualizations."""
-        return self.biorepo_dir / "template_match_output"
-
-    @property
-    def metadata_csv(self) -> pathlib.Path:
-        """Metadata CSV file."""
-        return self.biorepo_dir / "allIndividuals_subset.csv"
-
-    row_center_tolerance_ratio: float = 50 / 221.4
-    """Ratio of tolerance to average beetle height for row grouping."""
-
-    create_template_match_images: bool = True
-    """Whether to create template matching visualization images."""
-
-    # Slurm configuration
-    slurm_acct: str = ""
-    """Slurm account to use. If empty, uses DebugExecutor (local execution)."""
-
-    slurm_partition: str = "parallel"
-    """Slurm partition to use."""
-
-    log_to: pathlib.Path = pathlib.Path("./logs")
-    """Where to save submitit/slurm logs."""
-
-    n_hours: float = 2.0
-    """Number of hours to request for each job."""
-
-    groups_per_job: int = 4
-    """Number of group images to process per job."""
-
-    # Visualization settings
-    bbox_color: tuple[int, int, int] = (255, 0, 0)
-    """Red for bounding boxes."""
-
-    bbox_width: int = 4
-    """Width of bounding box lines."""
-
-    text_color: tuple[int, int, int] = (255, 255, 255)
-    """White for text labels."""
 
 
 @beartype.beartype
@@ -380,48 +307,6 @@ def infer_positions(
 
 
 @beartype.beartype
-def visualize_results(
-    group_image_path: pathlib.Path,
-    position_map: dict[int, BeetleMatch],
-    output_path: pathlib.Path,
-    cfg: Config,
-):
-    """Draw bounding boxes on the group image."""
-    logger.info("Creating visualization for %s", group_image_path)
-
-    img = Image.open(group_image_path).convert("RGB")
-    draw = ImageDraw.Draw(img)
-
-    try:
-        font = ImageFont.truetype("arial.ttf", 40)
-    except OSError:
-        font = ImageFont.load_default()
-
-    for inferred_pos, match in position_map.items():
-        logger.info(
-            "Drawing beetle #%d at (%.1f, %.1f) labeled %d",
-            inferred_pos,
-            match.x,
-            match.y,
-            match.filename_position,
-        )
-
-        bbox = [match.x, match.y, match.x + match.width, match.y + match.height]
-        draw.rectangle(bbox, outline=cfg.bbox_color, width=cfg.bbox_width)
-
-        label = f"#{inferred_pos}"
-        text_pos = (match.x + 10, match.y + 10)
-
-        bbox_text = draw.textbbox(text_pos, label, font=font)
-        draw.rectangle(bbox_text, fill=(0, 0, 0))
-        draw.text(text_pos, label, fill=cfg.text_color, font=font)
-
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    img.save(output_path)
-    logger.info("Saved visualization to: %s", output_path)
-
-
-@beartype.beartype
 def execute_renames(
     rename_ops: list[RenameOperation],
 ) -> tuple[int, int, list[RenameOperation]]:
@@ -499,187 +384,6 @@ def execute_renames(
 
 
 @beartype.beartype
-def process_single_image(
-    group_image_name: str,
-    cfg: Config,
-) -> tuple[list[RenameOperation], pl.DataFrame]:
-    """
-    Process a single group image.
-
-    Returns:
-        Tuple of (list of RenameOperation objects, DataFrame with beetle match info)
-    """
-    logger.info("Processing group image: %s", group_image_name)
-
-    rename_operations = []
-
-    group_image_path = cfg.images_dir / group_image_name
-    if not group_image_path.exists():
-        logger.error("Group image not found at %s", group_image_path)
-        return rename_operations, pl.DataFrame()
-
-    group_stem = group_image_path.stem
-    individual_dir = cfg.output_dir / group_stem
-
-    if not individual_dir.exists():
-        logger.warning("No individual directory found at %s", individual_dir)
-        return rename_operations, pl.DataFrame()
-
-    individual_paths = sorted(individual_dir.glob(f"{group_stem}_*.png"))
-    logger.info("Found %d individual beetles", len(individual_paths))
-
-    if len(individual_paths) == 0:
-        logger.warning("No individual beetles found, skipping %s", group_image_name)
-        return rename_operations, pl.DataFrame()
-
-    # Template match all beetles
-    matches = template_match_beetles(group_image_path, individual_paths)
-
-    if not matches:
-        logger.error("No successful template matches for %s", group_image_name)
-        return rename_operations, pl.DataFrame()
-
-    logger.info("Successfully matched %d beetles", len(matches))
-
-    avg_height = sum(m.height for m in matches) / len(matches)
-    avg_width = sum(m.width for m in matches) / len(matches)
-    min_height = min(m.height for m in matches)
-    max_height = max(m.height for m in matches)
-
-    logger.info(
-        "Beetle size stats | avg_height=%.1f avg_width=%.1f height_range=%d-%d",
-        avg_height,
-        avg_width,
-        min_height,
-        max_height,
-    )
-
-    row_center_tolerance = avg_height * cfg.row_center_tolerance_ratio
-    logger.info("Row center tolerance: %.1f pixels", row_center_tolerance)
-
-    position_map = infer_positions(matches, row_center_tolerance)
-
-    output_path = None
-    if cfg.create_template_match_images:
-        output_path = cfg.viz_output_dir / f"{group_stem}_annotated.png"
-        visualize_results(group_image_path, position_map, output_path, cfg)
-
-    logger.info("FILE RENAMING ANALYSIS")
-
-    for inferred_pos, match in sorted(position_map.items()):
-        if inferred_pos != match.filename_position:
-            old_path = match.individual_path
-            new_filename = f"{group_stem}_{inferred_pos}.png"
-            new_path = individual_dir / new_filename
-
-            rename_op = RenameOperation(
-                old_path=old_path,
-                new_path=new_path,
-                group_image=group_image_name,
-                old_position=match.filename_position,
-                new_position=inferred_pos,
-            )
-            rename_operations.append(rename_op)
-            logger.info(
-                "Position %d needs rename (currently %d)",
-                inferred_pos,
-                match.filename_position,
-            )
-        else:
-            logger.info("Position %d correct (no rename)", inferred_pos)
-
-    logger.info("Creating match info dataframe")
-
-    match_records = []
-    for inferred_pos, match in sorted(position_map.items()):
-        match_records.append({
-            "group_image": group_image_name,
-            "individual_filename": match.individual_path.name,
-            "inferred_position": inferred_pos,
-            "filename_position": match.filename_position,
-            "offset_x": match.x,
-            "offset_y": match.y,
-            "width": match.width,
-            "height": match.height,
-            "center_x": match.x + match.width / 2,
-            "center_y": match.y + match.height / 2,
-            "ncc_score": match.ncc,
-        })
-
-    match_df = pl.DataFrame(match_records)
-    logger.info("Created dataframe with %d beetle matches", len(match_df))
-
-    logger.info(
-        "Summary | image=%s beetles=%d rename_ops=%d viz=%s",
-        group_image_name,
-        len(matches),
-        len(rename_operations),
-        output_path if output_path else "(skipped)",
-    )
-
-    return rename_operations, match_df
-
-
-@beartype.beartype
-def worker_fn(
-    cfg: Config,
-    group_image_names: list[str],
-) -> tuple[list[RenameOperation], list[pl.DataFrame]]:
-    """
-    Worker function for parallel processing of group images.
-
-    Processes a batch of group images and returns rename operations and match dataframes.
-    This function is designed to be run in parallel via Slurm.
-
-    Args:
-        cfg: Configuration object
-        group_image_names: List of group image filenames to process
-
-    Returns:
-        Tuple of (list of RenameOperation, list of match DataFrames)
-    """
-    logging.basicConfig(level=logging.INFO, format=log_format)
-    worker_logger = logging.getLogger("format-biorepo.worker")
-
-    worker_logger.info("Starting worker with %d group images", len(group_image_names))
-
-    all_rename_ops = []
-    all_match_dfs = []
-
-    for idx, group_image_name in enumerate(group_image_names):
-        worker_logger.info(
-            "Processing group %d/%d: %s",
-            idx + 1,
-            len(group_image_names),
-            group_image_name,
-        )
-
-        try:
-            rename_ops, match_df = process_single_image(group_image_name, cfg)
-            all_rename_ops.extend(rename_ops)
-            if not match_df.is_empty():
-                all_match_dfs.append(match_df)
-            worker_logger.info("Successfully processed %s", group_image_name)
-        except Exception as e:
-            worker_logger.error("Error processing %s: %s", group_image_name, e)
-            import traceback
-
-            traceback.print_exc()
-            continue
-
-        gc.collect()
-
-    worker_logger.info(
-        "Worker completed. Processed %d groups, %d rename ops, %d match dfs",
-        len(group_image_names),
-        len(all_rename_ops),
-        len(all_match_dfs),
-    )
-
-    return all_rename_ops, all_match_dfs
-
-
-@beartype.beartype
 def offset_polyline(polyline: list, offset_x: float, offset_y: float) -> list:
     """Offset all points in a polyline by the given x and y offsets.
 
@@ -697,45 +401,273 @@ def offset_polyline(polyline: list, offset_x: float, offset_y: float) -> list:
 
 
 @beartype.beartype
-def create_measurements_annotations(
-    cfg: Config, template_match_df: pl.DataFrame, beetle_metadata_df: pl.DataFrame
+def clean_toras_path(toras_path: str) -> str:
+    """Convert a TORAS image path to a clean group image filename.
+
+    Strips leading slash, removes Windows duplicate-file suffixes like ' (1)',
+    and converts .jpg to .png.
+    """
+    # Take only the filename, discarding any leading directory components (e.g. "round1_groups/").
+    path = pathlib.Path(toras_path).name
+    # Remove " (N)" before the extension, e.g. "img (1).jpg" -> "img.jpg"
+    path = re.sub(r" \(\d+\)(?=\.)", "", path)
+    return path.replace(".jpg", ".png")
+
+
+@beartype.beartype
+@dataclasses.dataclass(frozen=True)
+class Config:
+    toras_anns: pathlib.Path
+    """TORAS export (COCO-style JSON) with the polylines for each tray."""
+
+    group_images_dpath: pathlib.Path = pathlib.Path(
+        "/fs/ess/PAS2136/CarabidImaging/Output/plotted_trays"
+    )
+    """Directory containing group images (PNG)."""
+
+    individuals_dpath: pathlib.Path = pathlib.Path(
+        "/fs/ess/PAS2136/CarabidImaging/Output/cropped_images"
+    )
+    """Directory containing per-group subdirectories of individual beetle images."""
+
+    root: pathlib.Path | None = None
+    """If set, write `rel_*_path` fields relative to this directory (how the base set was written, with root = Subset-Exp). If None, write them as full paths."""
+
+    dump_to: pathlib.Path = pathlib.Path("./data/biorepo-formatted")
+    """Where to save formatted data."""
+
+    metadata_csv: pathlib.Path = pathlib.Path(
+        "/fs/ess/PAS2136/CarabidImaging/allIndividuals.csv"
+    )
+    """Beetle metadata CSV file."""
+
+    new_group_images: list[str] = dataclasses.field(default_factory=list)
+    """List of new group image filenames to process (e.g. img1.png img2.png)."""
+
+    existing_annotations_fpath: pathlib.Path | None = None
+    """Path to existing annotations.json to append to. If None, starts fresh."""
+
+    dry_run: bool = False
+    """Log the renames that template matching asks for, but never rename files on disk. Annotations still point at the post-rename filenames, so only trust them if the log shows no renames were needed."""
+
+    viz_output_dpath: pathlib.Path = pathlib.Path(
+        "./data/biorepo-formatted/template_match"
+    )
+    """Where to save template matching visualizations."""
+
+    row_center_tolerance_ratio: float = 50 / 221.4
+    """Ratio of tolerance to average beetle height for row grouping."""
+
+    create_template_match_images: bool = True
+    """Whether to create template matching visualization images."""
+
+    # Slurm configuration
+    slurm_acct: str = ""
+    """Slurm account to use. If empty, uses DebugExecutor (local execution)."""
+
+    slurm_partition: str = "nextgen"
+    """Slurm partition to use."""
+
+    log_to: pathlib.Path = pathlib.Path("./logs")
+    """Where to save submitit/slurm logs."""
+
+    n_hours: float = 1.0
+    """Number of hours to request for each job."""
+
+    groups_per_job: int = 8
+    """Number of group images to process per job."""
+
+    # Visualization settings
+    bbox_color: tuple[int, int, int] = (255, 0, 0)
+    bbox_width: int = 4
+    text_color: tuple[int, int, int] = (255, 255, 255)
+
+
+@beartype.beartype
+def visualize_results(
+    group_image_path: pathlib.Path,
+    position_map: dict[int, BeetleMatch],
+    output_path: pathlib.Path,
+    cfg: Config,
+):
+    """Draw bounding boxes and position labels on the group image."""
+    img = Image.open(group_image_path).convert("RGB")
+    draw = ImageDraw.Draw(img)
+
+    try:
+        font = ImageFont.truetype("arial.ttf", 40)
+    except OSError:
+        font = ImageFont.load_default()
+
+    for inferred_pos, match in position_map.items():
+        bbox = [match.x, match.y, match.x + match.width, match.y + match.height]
+        draw.rectangle(bbox, outline=cfg.bbox_color, width=cfg.bbox_width)
+        label = f"#{inferred_pos}"
+        text_pos = (match.x + 10, match.y + 10)
+        bbox_text = draw.textbbox(text_pos, label, font=font)
+        draw.rectangle(bbox_text, fill=(0, 0, 0))
+        draw.text(text_pos, label, fill=cfg.text_color, font=font)
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    img.save(output_path)
+    logger.info("Saved visualization to: %s", output_path)
+
+
+@beartype.beartype
+def process_single_image(
+    group_image_name: str,
+    cfg: Config,
+) -> tuple[list[RenameOperation], pl.DataFrame]:
+    """Process a single group image: template match, infer positions, prepare renames."""
+    logger.info("Processing group image: %s", group_image_name)
+
+    group_image_path = cfg.group_images_dpath / group_image_name
+    if not group_image_path.exists():
+        logger.error("Group image not found at %s", group_image_path)
+        return [], pl.DataFrame()
+
+    group_stem = group_image_path.stem
+    individual_dir = cfg.individuals_dpath / group_stem
+
+    if not individual_dir.exists():
+        logger.warning("No individual directory found at %s", individual_dir)
+        return [], pl.DataFrame()
+
+    individual_paths = sorted(individual_dir.glob(f"{group_stem}_*.png"))
+    logger.info("Found %d individual beetles", len(individual_paths))
+
+    if not individual_paths:
+        logger.warning("No individual beetles found, skipping %s", group_image_name)
+        return [], pl.DataFrame()
+
+    matches = template_match_beetles(group_image_path, individual_paths)
+
+    if not matches:
+        logger.error("No successful template matches for %s", group_image_name)
+        return [], pl.DataFrame()
+
+    avg_height = sum(m.height for m in matches) / len(matches)
+    tolerance_ratio = (
+        1.5 if "ctray" in group_image_name.lower() else cfg.row_center_tolerance_ratio
+    )
+    row_center_tolerance = avg_height * tolerance_ratio
+    position_map = infer_positions(matches, row_center_tolerance)
+
+    if cfg.create_template_match_images:
+        output_path = cfg.viz_output_dpath / f"{group_stem}_annotated.png"
+        visualize_results(group_image_path, position_map, output_path, cfg)
+
+    rename_operations = []
+    for inferred_pos, match in sorted(position_map.items()):
+        if inferred_pos != match.filename_position:
+            rename_operations.append(
+                RenameOperation(
+                    old_path=match.individual_path,
+                    new_path=individual_dir / f"{group_stem}_{inferred_pos}.png",
+                    group_image=group_image_name,
+                    old_position=match.filename_position,
+                    new_position=inferred_pos,
+                )
+            )
+
+    match_records = [
+        {
+            "group_image": group_image_name,
+            "inferred_position": inferred_pos,
+            "offset_x": match.x,
+            "offset_y": match.y,
+        }
+        for inferred_pos, match in sorted(position_map.items())
+    ]
+
+    logger.info(
+        "Summary | image=%s beetles=%d rename_ops=%d",
+        group_image_name,
+        len(matches),
+        len(rename_operations),
+    )
+    return rename_operations, pl.DataFrame(match_records)
+
+
+@beartype.beartype
+def worker_fn(
+    cfg: Config,
+    group_image_names: list[str],
+) -> tuple[list[RenameOperation], list[pl.DataFrame]]:
+    """Worker function for parallel processing of group images."""
+    logging.basicConfig(level=logging.INFO, format=log_format)
+    worker_logger = logging.getLogger("format-biorepo.worker")
+
+    all_rename_ops: list[RenameOperation] = []
+    all_match_dfs: list[pl.DataFrame] = []
+
+    for idx, name in enumerate(group_image_names):
+        worker_logger.info(
+            "Processing %d/%d: %s", idx + 1, len(group_image_names), name
+        )
+        try:
+            rename_ops, match_df = process_single_image(name, cfg)
+            all_rename_ops.extend(rename_ops)
+            if not match_df.is_empty():
+                all_match_dfs.append(match_df)
+        except Exception as e:
+            worker_logger.error("Error processing %s: %s", name, e)
+            traceback.print_exc()
+        gc.collect()
+
+    return all_rename_ops, all_match_dfs
+
+
+@beartype.beartype
+def get_rel_path(fpath: pathlib.Path, root: pathlib.Path | None) -> str:
+    """Path as written to `rel_*_path`: relative to `root` if given, else as is."""
+    if root is None:
+        return str(fpath)
+    return str(fpath.relative_to(root))
+
+
+@beartype.beartype
+def create_new_measurements_annotations(
+    cfg: Config,
+    template_match_df: pl.DataFrame,
+    beetle_metadata_df: pl.DataFrame,
+    new_group_images: set[str],
 ) -> list[dict]:
-    annotations_path = cfg.toras_anns
-    with annotations_path.open("r", encoding="utf-8") as f:
-        toras_data = json.load(f)
-
-    measurements_per_beetle = []  # build json measurements for each beetle
-
-    image_count = len(toras_data["images"])
+    """Create measurement annotations for the new group images only."""
+    with cfg.toras_anns.open("r", encoding="utf-8") as fd:
+        toras_data = json.load(fd)
 
     toras_measurements_df = pl.DataFrame(toras_data["annotations"], strict=False)
     toras_measurements_df = toras_measurements_df.with_columns(
         pl.col("name").str.replace("Entity ", "").cast(pl.Int64).alias("Entity")
     )
-    for i in range(image_count):
+
+    measurements_per_beetle = []
+
+    for i, img_meta in enumerate(toras_data["images"]):
+        group_img_name = clean_toras_path(img_meta["toras_path"])
+        if group_img_name not in new_group_images:
+            continue
+
         image_df = toras_measurements_df.filter(pl.col("image_id") == i)
-        group_img_name = (
-            toras_data["images"][i]["toras_path"].lstrip("/").replace(".jpg", ".png")
-        )
+        if image_df.is_empty():
+            logger.warning(
+                "No TORAS annotations for %s (image_id=%d)", group_img_name, i
+            )
+            continue
 
         scalebar_row = image_df.filter(pl.col("Entity") == pl.col("Entity").max())[0]
 
-        for j in range(
-            int(scalebar_row["Entity"].item() / 3)
-        ):  # loops through each beetle since 3 measurements per beetle
+        for j in range(int(scalebar_row["Entity"].item() / 3)):
             entity_num = j * 3 + 1
             beetle_num = j + 1
 
-            # Look up offsets from template_match_df
             match_row = template_match_df.filter(
                 (pl.col("group_image") == group_img_name)
                 & (pl.col("inferred_position") == beetle_num)
             )
-
             if match_row.is_empty():
-                logger.warning(
-                    "No match found for %s beetle %d", group_img_name, beetle_num
-                )
+                logger.warning("No match for %s beetle %d", group_img_name, beetle_num)
                 continue
 
             offset_x = match_row["offset_x"].item()
@@ -744,10 +676,9 @@ def create_measurements_annotations(
             metadata_row = beetle_metadata_df.filter(
                 (pl.col("imageID") == group_img_name) & (pl.col("Order") == beetle_num)
             )
-
             if metadata_row.is_empty():
                 logger.warning(
-                    "No metadata found for %s beetle %d", group_img_name, beetle_num
+                    "No metadata for %s beetle %d", group_img_name, beetle_num
                 )
                 taxon_id = None
                 scientific_name = None
@@ -757,189 +688,123 @@ def create_measurements_annotations(
                 scientific_name = metadata_row["scientificName"][0]
                 individual_id = metadata_row["individualID"][0]
 
-            length_row = image_df.filter(pl.col("Entity") == entity_num)[0]
-            width_row = image_df.filter(pl.col("Entity") == entity_num + 1)[0]
-            pronotum_row = image_df.filter(pl.col("Entity") == entity_num + 2)[0]
+            length_df = image_df.filter(pl.col("Entity") == entity_num)
+            width_df = image_df.filter(pl.col("Entity") == entity_num + 1)
+            pronotum_df = image_df.filter(pl.col("Entity") == entity_num + 2)
+            if length_df.is_empty() or width_df.is_empty() or pronotum_df.is_empty():
+                logger.warning(
+                    "Missing measurements for %s beetle %d, skipping",
+                    group_img_name,
+                    beetle_num,
+                )
+                continue
+            length_row = length_df[0]
+            width_row = width_df[0]
+            pronotum_row = pronotum_df[0]
 
-            # Convert polylines from group image coordinates to individual beetle image coordinates
-            # by subtracting the offset (original coords are in group space, we want individual space)
-            length_json = {
-                "measurement_type": "elytra_length",
-                "polyline": offset_polyline(
-                    length_row["polyline"].to_list(), offset_x, offset_y
-                ),
-            }
-            width_json = {
-                "measurement_type": "elytra_width",
-                "polyline": offset_polyline(
-                    width_row["polyline"].to_list(), offset_x, offset_y
-                ),
-            }
-            pronotum_json = {
-                "measurement_type": "pronotum_width",
-                "polyline": offset_polyline(
-                    pronotum_row["polyline"].to_list(), offset_x, offset_y
-                ),
-            }
-            # Scalebar stays in group image coordinates but convert to paired format [[x1,y1], [x2,y2], ...]
-            scalebar_json = {
-                "measurement_type": "scalebar",
-                "polyline": offset_polyline(
-                    scalebar_row["polyline"].to_list(), 0.0, 0.0
-                ),
-            }
-
-            # Build image paths
             group_stem = group_img_name.replace(".png", "")
             individual_filename = f"{group_stem}_{beetle_num}.png"
-
-            rel_group_img_path = f"Images/{group_img_name}"
-            abs_group_img_path = str((cfg.images_dir / group_img_name).resolve())
-            rel_individual_img_path = f"Output/{group_stem}/{individual_filename}"
             abs_individual_img_path = str(
-                (cfg.output_dir / group_stem / individual_filename).resolve()
+                (cfg.individuals_dpath / group_stem / individual_filename).resolve()
             )
 
-            beetle_annotation_json = {
+            group_fpath = cfg.group_images_dpath / group_img_name
+            indiv_fpath = cfg.individuals_dpath / group_stem / individual_filename
+            measurements_per_beetle.append({
                 "beetle_position": beetle_num,
                 "group_img": group_img_name,
-                "rel_group_img_path": rel_group_img_path,
-                "abs_group_img_path": abs_group_img_path,
-                "rel_individual_img_path": rel_individual_img_path,
+                "rel_group_img_path": get_rel_path(group_fpath, cfg.root),
+                "abs_group_img_path": str(group_fpath.resolve()),
+                "rel_individual_img_path": get_rel_path(indiv_fpath, cfg.root),
                 "abs_individual_img_path": abs_individual_img_path,
                 "offset_x": offset_x,
                 "offset_y": offset_y,
                 "taxon_id": taxon_id,
                 "individual_id": individual_id,
                 "scientific_name": scientific_name,
-                "measurements": [length_json, width_json, pronotum_json, scalebar_json],
-            }
-            measurements_per_beetle.append(beetle_annotation_json)
+                "measurements": [
+                    {
+                        "measurement_type": "elytra_length",
+                        "polyline": offset_polyline(
+                            length_row["polyline"].to_list(), offset_x, offset_y
+                        ),
+                    },
+                    {
+                        "measurement_type": "elytra_width",
+                        "polyline": offset_polyline(
+                            width_row["polyline"].to_list(), offset_x, offset_y
+                        ),
+                    },
+                    {
+                        "measurement_type": "pronotum_width",
+                        "polyline": offset_polyline(
+                            pronotum_row["polyline"].to_list(), offset_x, offset_y
+                        ),
+                    },
+                    {
+                        "measurement_type": "scalebar",
+                        "polyline": offset_polyline(
+                            scalebar_row["polyline"].to_list(), 0.0, 0.0
+                        ),
+                    },
+                ],
+            })
 
-    logger.info("Created %d beetle annotations", len(measurements_per_beetle))
-
+    logger.info("Created %d new beetle annotations", len(measurements_per_beetle))
     return measurements_per_beetle
 
 
 @beartype.beartype
-def validate_annotations(cfg: Config, annotations: list[dict]) -> list[dict]:
-    """
-    Validate annotations ensuring coordinates are within individual image bounds.
-
-    Args:
-        cfg: Configuration object
-        annotations: List of beetle annotation dictionaries
-
-    Returns:
-        List of valid annotations (invalid ones are removed)
-    """
-    from PIL import Image
-
-    valid_annotations = []
-    invalid_annotations = []
-    stats = {
-        "total_annotations": len(annotations),
-        "valid_annotations": 0,
-        "invalid_annotations": 0,
+def validate_and_append_annotations(
+    cfg: Config,
+    new_annotations: list[dict],
+    existing_annotations: list[dict],
+) -> list[dict]:
+    """Validate new annotations and append valid ones to existing, then save."""
+    valid_new = []
+    stats: dict = {
+        "total_new": len(new_annotations),
+        "valid_new": 0,
+        "invalid_new": 0,
         "invalid_beetles": [],
-        "polylines_with_more_than_2_points": [],
-        "empty_polylines": [],
-        "measurement_stats": {
-            "elytra_length": {"total": 0, "valid": 0, "out_of_bounds": 0, "empty": 0},
-            "elytra_width": {"total": 0, "valid": 0, "out_of_bounds": 0, "empty": 0},
-            "pronotum_width": {"total": 0, "valid": 0, "out_of_bounds": 0, "empty": 0},
-            "scalebar": {"total": 0, "valid": 0, "empty": 0},
-        },
-        "images_processed": set(),
-        "unique_species": set(),
     }
 
-    for ann in annotations:
+    for ann in new_annotations:
         group_img = ann["group_img"]
         beetle_pos = ann["beetle_position"]
-        individual_path = cfg.biorepo_dir / ann["rel_individual_img_path"]
+        individual_path = pathlib.Path(ann["abs_individual_img_path"])
 
-        stats["images_processed"].add(group_img)
-        if ann.get("scientific_name"):
-            stats["unique_species"].add(ann["scientific_name"])
-
-        # Check for missing taxon information
         if ann.get("taxon_id") is None or ann.get("scientific_name") is None:
-            invalid_annotations.append({
-                "group_img": group_img,
-                "beetle_position": beetle_pos,
-                "reason": "missing taxon_id or scientific_name",
-            })
-            stats["invalid_annotations"] += 1
+            stats["invalid_new"] += 1
             stats["invalid_beetles"].append(
                 f"{group_img} beetle {beetle_pos}: missing taxon info"
             )
             continue
 
-        # Check if individual image exists
         if not individual_path.exists():
-            invalid_annotations.append({
-                "group_img": group_img,
-                "beetle_position": beetle_pos,
-                "reason": "individual image not found",
-                "path": str(individual_path),
-            })
-            stats["invalid_annotations"] += 1
+            stats["invalid_new"] += 1
             stats["invalid_beetles"].append(
-                f"{group_img} beetle {beetle_pos}: image not found"
+                f"{group_img} beetle {beetle_pos}: image not found at {individual_path}"
             )
             continue
 
-        # Get individual image dimensions
         try:
             with Image.open(individual_path) as img:
                 img_width, img_height = img.size
         except Exception as e:
-            invalid_annotations.append({
-                "group_img": group_img,
-                "beetle_position": beetle_pos,
-                "reason": f"failed to open image: {e}",
-            })
-            stats["invalid_annotations"] += 1
+            stats["invalid_new"] += 1
             stats["invalid_beetles"].append(
-                f"{group_img} beetle {beetle_pos}: failed to open image"
+                f"{group_img} beetle {beetle_pos}: failed to open image: {e}"
             )
             continue
 
-        # Validate each measurement (except scalebar which is in group image coords)
         is_valid = True
+        tolerance = 5
         for measurement in ann["measurements"]:
             mtype = measurement["measurement_type"]
             polyline = measurement["polyline"]
-
-            if mtype in stats["measurement_stats"]:
-                stats["measurement_stats"][mtype]["total"] += 1
-
-            # Check for empty polyline
-            if not polyline:
-                if mtype in stats["measurement_stats"]:
-                    stats["measurement_stats"][mtype]["empty"] += 1
-                stats["empty_polylines"].append(
-                    f"{group_img} beetle {beetle_pos}: {mtype}"
-                )
+            if not polyline or mtype == "scalebar":
                 continue
-
-            # Check for polylines with more than 2 points
-            if len(polyline) > 2:
-                stats["polylines_with_more_than_2_points"].append({
-                    "group_img": group_img,
-                    "beetle_position": beetle_pos,
-                    "measurement_type": mtype,
-                    "num_points": len(polyline),
-                })
-
-            # Skip bounds checking for scalebar (it's in group image coordinates)
-            if mtype == "scalebar":
-                stats["measurement_stats"][mtype]["valid"] += 1
-                continue
-
-            # Check if all points are within image bounds (with 5px tolerance)
-            tolerance = 5
             for pt in polyline:
                 x, y = pt[0], pt[1]
                 if (
@@ -949,129 +814,127 @@ def validate_annotations(cfg: Config, annotations: list[dict]) -> list[dict]:
                     or y > img_height + tolerance
                 ):
                     is_valid = False
-                    if mtype in stats["measurement_stats"]:
-                        stats["measurement_stats"][mtype]["out_of_bounds"] += 1
                     stats["invalid_beetles"].append(
                         f"{group_img} beetle {beetle_pos}: {mtype} out of bounds "
                         f"(point [{x:.1f}, {y:.1f}] outside {img_width}x{img_height} + {tolerance}px tolerance)"
                     )
                     break
-            else:
-                # All points valid
-                if mtype in stats["measurement_stats"]:
-                    stats["measurement_stats"][mtype]["valid"] += 1
+            if not is_valid:
+                break
 
         if is_valid:
-            valid_annotations.append(ann)
-            stats["valid_annotations"] += 1
+            valid_new.append(ann)
+            stats["valid_new"] += 1
         else:
-            invalid_annotations.append({
-                "group_img": group_img,
-                "beetle_position": beetle_pos,
-                "reason": "coordinates out of bounds",
-            })
-            stats["invalid_annotations"] += 1
+            stats["invalid_new"] += 1
 
-    # Convert sets to lists for JSON serialization
-    stats["images_processed"] = len(stats["images_processed"])
-    stats["unique_species"] = list(stats["unique_species"])
-    stats["num_unique_species"] = len(stats["unique_species"])
-    stats["num_polylines_with_more_than_2_points"] = len(
-        stats["polylines_with_more_than_2_points"]
-    )
-    stats["num_empty_polylines"] = len(stats["empty_polylines"])
+    combined = existing_annotations + valid_new
 
-    # Create output directory if it doesn't exist
     cfg.dump_to.mkdir(parents=True, exist_ok=True)
 
-    # Save statistics
-    stats_path = cfg.dump_to / "validation_stats.json"
-    with stats_path.open("w", encoding="utf-8") as f:
-        json.dump(stats, f, indent=2)
-    logger.info("Saved validation statistics to %s", stats_path)
+    stats_fpath = cfg.dump_to / "validation_stats.json"
+    with stats_fpath.open("w", encoding="utf-8") as fd:
+        json.dump(stats, fd, indent=2)
+    logger.info("Saved validation stats to %s", stats_fpath)
 
-    valid_annotations_path = cfg.dump_to / "annotations.json"
-    with valid_annotations_path.open("w", encoding="utf-8") as f:
-        json.dump(valid_annotations, f, indent=2)
+    annotations_fpath = cfg.dump_to / "annotations.json"
+    with annotations_fpath.open("w", encoding="utf-8") as fd:
+        json.dump(combined, fd, indent=2)
     logger.info(
-        "Saved %d valid annotations to %s",
-        len(valid_annotations),
-        valid_annotations_path,
+        "Saved %d total annotations (%d existing + %d new) to %s",
+        len(combined),
+        len(existing_annotations),
+        len(valid_new),
+        annotations_fpath,
     )
 
-    logger.info("VALIDATION SUMMARY")
-    logger.info("Total annotations: %d", stats["total_annotations"])
-    logger.info("Valid annotations: %d", stats["valid_annotations"])
-    logger.info("Invalid annotations: %d", stats["invalid_annotations"])
-    logger.info("Images processed: %d", stats["images_processed"])
-    logger.info("Unique species: %d", stats["num_unique_species"])
     logger.info(
-        "Polylines with >2 points: %d",
-        stats["num_polylines_with_more_than_2_points"],
+        "VALIDATION SUMMARY | total_new=%d valid=%d invalid=%d",
+        stats["total_new"],
+        stats["valid_new"],
+        stats["invalid_new"],
     )
-    logger.info("Empty polylines: %d", stats["num_empty_polylines"])
-    for mtype, mstats in stats["measurement_stats"].items():
-        logger.info("Measurement %s: %s", mtype, mstats)
-
     if stats["invalid_beetles"]:
-        logger.info("First 10 invalid beetles:")
-        for beetle in stats["invalid_beetles"][:10]:
-            logger.info("  - %s", beetle)
+        logger.info("First 10 invalid:")
+        for b in stats["invalid_beetles"][:10]:
+            logger.info("  - %s", b)
 
-    return valid_annotations
+    return combined
 
 
 @beartype.beartype
-def main(cfg: Config) -> tuple[int, pl.DataFrame]:
+def main(cfg: Config) -> int:
     logging.basicConfig(level=logging.INFO, format=log_format)
 
     logger.info("=" * 80)
-    logger.info("BIOREPO BEETLE POSITION INFERENCE AND TEMPLATE MATCHING")
+    logger.info("FORMAT BIOREPO ANNOTATIONS")
     logger.info("=" * 80)
 
-    # Get all group images
-    group_images = sorted(cfg.images_dir.glob("*.png"))
-    all_group_names = [img.name for img in group_images]
-    logger.info("Found %d group images in %s", len(group_images), cfg.images_dir)
+    # Load existing annotations
+    existing_annotations: list[dict] = []
+    if cfg.existing_annotations_fpath is not None:
+        assert cfg.existing_annotations_fpath.exists(), (
+            f"Existing annotations not found: {cfg.existing_annotations_fpath}"
+        )
+        with cfg.existing_annotations_fpath.open(encoding="utf-8") as fd:
+            existing_annotations = json.load(fd)
+        logger.info("Loaded %d existing annotations", len(existing_annotations))
 
-    if not all_group_names:
-        logger.error("No group images found!")
-        return 1, pl.DataFrame()
+    existing_group_images = {ann["group_img"] for ann in existing_annotations}
 
-    # Batch group images into chunks for each job
-    group_batches = list(
-        btx.helpers.batched_idx(len(all_group_names), cfg.groups_per_job)
-    )
-    logger.info(
-        "Will process %d group images in %d jobs (%d groups per job)",
-        len(all_group_names),
-        len(group_batches),
-        cfg.groups_per_job,
-    )
-
-    # Set up executor based on whether we're using Slurm
-    if cfg.slurm_acct:
-        # Calculate safe limits for Slurm
-        max_array_size = btx.helpers.get_slurm_max_array_size()
-        max_submit_jobs = btx.helpers.get_slurm_max_submit_jobs()
-
-        safe_array_size = min(int(max_array_size * 0.95), max_array_size - 2)
-        safe_array_size = max(1, safe_array_size)
-
-        safe_submit_jobs = min(int(max_submit_jobs * 0.95), max_submit_jobs - 2)
-        safe_submit_jobs = max(1, safe_submit_jobs)
-
+    # Determine which images are truly new
+    if cfg.new_group_images:
+        already_done = [
+            img for img in cfg.new_group_images if img in existing_group_images
+        ]
+        new_group_images = [
+            img for img in cfg.new_group_images if img not in existing_group_images
+        ]
+        if already_done:
+            logger.warning(
+                "Skipping %d images already in existing annotations: %s",
+                len(already_done),
+                already_done,
+            )
+    else:
+        # Auto-detect: find all group images in TORAS not yet in existing annotations
+        assert cfg.toras_anns.exists(), f"TORAS annotations not found: {cfg.toras_anns}"
+        with cfg.toras_anns.open("r", encoding="utf-8") as fd:
+            toras_data = json.load(fd)
+        all_toras_images = [
+            clean_toras_path(img["toras_path"]) for img in toras_data["images"]
+        ]
+        new_group_images = [
+            img for img in all_toras_images if img not in existing_group_images
+        ]
         logger.info(
-            "Using Slurm with safe limits - Array size: %d (max: %d), Submit jobs: %d (max: %d)",
-            safe_array_size,
-            max_array_size,
-            safe_submit_jobs,
-            max_submit_jobs,
+            "Auto-detected %d new group images from TORAS (out of %d total)",
+            len(new_group_images),
+            len(all_toras_images),
         )
 
+    logger.info("Processing %d new group images", len(new_group_images))
+
+    if not new_group_images:
+        logger.info("No new group images to process. Exiting.")
+        return 0
+
+    # Batch and submit jobs
+    group_batches = list(
+        btx.helpers.batched_idx(len(new_group_images), cfg.groups_per_job)
+    )
+    logger.info(
+        "Processing %d images in %d jobs", len(new_group_images), len(group_batches)
+    )
+
+    if cfg.slurm_acct:
+        max_array_size = btx.helpers.get_slurm_max_array_size()
+        max_submit_jobs = btx.helpers.get_slurm_max_submit_jobs()
+        safe_array_size = max(1, min(int(max_array_size * 0.95), max_array_size - 2))
+        safe_submit_jobs = max(1, min(int(max_submit_jobs * 0.95), max_submit_jobs - 2))
         executor = submitit.SlurmExecutor(folder=cfg.log_to)
         executor.update_parameters(
-            time=int(cfg.n_hours * 60),  # Convert hours to minutes
+            time=int(cfg.n_hours * 60),
             partition=cfg.slurm_partition,
             gpus_per_node=0,
             ntasks_per_node=1,
@@ -1087,123 +950,78 @@ def main(cfg: Config) -> tuple[int, pl.DataFrame]:
         safe_array_size = len(group_batches)
         safe_submit_jobs = len(group_batches)
 
-    # Submit jobs in batches to respect Slurm limits
     all_jobs = []
     job_batches = list(btx.helpers.batched_idx(len(group_batches), safe_array_size))
 
     for batch_idx, (start, end) in enumerate(job_batches):
         current_batches = group_batches[start:end]
 
-        # Check current job count and wait if needed (only for Slurm)
         if cfg.slurm_acct:
             current_jobs = btx.helpers.get_slurm_job_count()
             jobs_available = max(0, safe_submit_jobs - current_jobs)
-
             while jobs_available < len(current_batches):
                 logger.info(
-                    "Can only submit %d jobs but need %d. Waiting for jobs to complete...",
+                    "Waiting for Slurm jobs to free up (%d/%d available)...",
                     jobs_available,
                     len(current_batches),
                 )
-                time.sleep(60)  # Wait 1 minute
+                time.sleep(60)
                 current_jobs = btx.helpers.get_slurm_job_count()
                 jobs_available = max(0, safe_submit_jobs - current_jobs)
 
-        logger.info(
-            "Submitting job batch %d/%d: jobs %d-%d",
-            batch_idx + 1,
-            len(job_batches),
-            start,
-            end - 1,
-        )
-
-        # Submit jobs for this batch
+        logger.info("Submitting job batch %d/%d", batch_idx + 1, len(job_batches))
         with executor.batch():
             for group_start, group_end in current_batches:
-                group_batch = all_group_names[group_start:group_end]
-                job = executor.submit(worker_fn, cfg, group_batch)
-                all_jobs.append(job)
+                group_batch = new_group_images[group_start:group_end]
+                all_jobs.append(executor.submit(worker_fn, cfg, group_batch))
 
-        logger.info("Submitted job batch %d/%d", batch_idx + 1, len(job_batches))
+    logger.info("Submitted %d jobs. Waiting for results...", len(all_jobs))
 
-    logger.info("Submitted %d total jobs. Waiting for results...", len(all_jobs))
-
-    # Collect results from all jobs
-    all_rename_operations = []
-    all_match_dfs = []
-    successful_jobs = 0
-    failed_jobs = 0
-
+    all_rename_ops: list[RenameOperation] = []
+    all_match_dfs: list[pl.DataFrame] = []
     for job_idx, job in enumerate(all_jobs):
         try:
             rename_ops, match_dfs = job.result()
-            all_rename_operations.extend(rename_ops)
+            all_rename_ops.extend(rename_ops)
             all_match_dfs.extend(match_dfs)
-            successful_jobs += 1
             logger.info("Job %d/%d completed", job_idx + 1, len(all_jobs))
         except Exception as e:
             logger.error("Job %d/%d failed: %s", job_idx + 1, len(all_jobs), e)
-            failed_jobs += 1
 
-    # Summary of parallel processing
-    logger.info("=" * 80)
-    logger.info("PARALLEL PROCESSING COMPLETE")
-    logger.info("=" * 80)
-    logger.info("Jobs succeeded: %d", successful_jobs)
-    logger.info("Jobs failed: %d", failed_jobs)
-    logger.info("Total rename operations: %d", len(all_rename_operations))
-    logger.info("Total match dataframes: %d", len(all_match_dfs))
+    assert all_match_dfs, (
+        f"No template match results collected for {len(new_group_images)} new images. Check job logs for errors (missing group images, individual directories, or failed template matching)."
+    )
+    combined_df = pl.concat(all_match_dfs)
 
-    # Combine all match dataframes
-    combined_df = pl.concat(all_match_dfs) if all_match_dfs else pl.DataFrame()
-
-    # Execute renames sequentially (must happen after all parallel jobs complete)
-    logger.info("=" * 80)
-    logger.info("EXECUTING FILE RENAMES")
-    logger.info("=" * 80)
-
-    successful, failed, completed_ops = execute_renames(all_rename_operations)
-
-    logger.info("Rename results:")
-    logger.info("  Successful: %d", successful)
-    logger.info("  Failed: %d", failed)
-
-    # Update dataframe with new filenames after successful renames
-    if completed_ops and not combined_df.is_empty():
-        logger.info("Updating match dataframe with new filenames...")
-
-        # Create mapping of old filename to new filename
-        filename_map = {op.old_path.name: op.new_path.name for op in completed_ops}
-
-        # Update the individual_filename column
-        combined_df = combined_df.with_columns(
-            pl.col("individual_filename").replace(
-                filename_map, default=pl.col("individual_filename")
+    if cfg.dry_run:
+        for op in all_rename_ops:
+            logger.warning(
+                "Dry run, not renaming: %s -> %s", op.old_path, op.new_path.name
             )
-        )
-        logger.info("Updated %d filenames in dataframe", len(completed_ops))
+        logger.info("Dry run: %d renames needed, none done.", len(all_rename_ops))
+    else:
+        successful, failed, _ = execute_renames(all_rename_ops)
+        logger.info("Renames: %d successful, %d failed", successful, failed)
 
-    logger.info("Files have been renamed!")
+    beetle_metadata_df = pl.read_csv(
+        cfg.metadata_csv, null_values=["NA", "N/A", "", "-Inf"]
+    )
+    new_annotations = create_new_measurements_annotations(
+        cfg, combined_df, beetle_metadata_df, set(new_group_images)
+    )
 
-    # Open beetle metadata csv (contains scientific name)
-    beetle_metadata_df = pl.read_csv(cfg.metadata_csv)
-    annotations = create_measurements_annotations(cfg, combined_df, beetle_metadata_df)
-
-    # Validate annotations and save statistics
-    valid_annotations = validate_annotations(cfg, annotations)
+    validate_and_append_annotations(cfg, new_annotations, existing_annotations)
 
     logger.info("=" * 80)
     logger.info("PROCESSING COMPLETE")
     logger.info("=" * 80)
-    logger.info("Beetles with valid annotations: %d", len(valid_annotations))
 
-    return 0, combined_df
+    return 0
 
 
 if __name__ == "__main__":
     try:
-        exit_code, match_df = main(tyro.cli(Config))
-        raise SystemExit(exit_code)
+        raise SystemExit(main(tyro.cli(Config)))
     except KeyboardInterrupt:
         logger.info("Interrupted.")
         raise SystemExit(130)
