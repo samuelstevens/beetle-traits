@@ -9,6 +9,12 @@ import pytest
 
 from btx.data import beetlepalooza, transforms
 
+# Tests that read images need the BeetlePalooza download (btx.scripts.download --dataset beetlepalooza); the annotations are committed.
+needs_images = pytest.mark.skipif(
+    not Path("data/beetlepalooza").is_dir(),
+    reason="BeetlePalooza images not downloaded to data/beetlepalooza",
+)
+
 
 @pytest.fixture
 def cfg():
@@ -24,6 +30,7 @@ def test_config_creation(cfg):
     assert cfg.include_polylines is False
 
 
+@needs_images
 def test_config_paths_exist(cfg):
     """Test that configured paths exist."""
     assert cfg.hf_root.exists(), f"{cfg.hf_root} does not exist"
@@ -49,6 +56,7 @@ def test_dataset_creation(cfg):
     assert len(ds) > 0
 
 
+@needs_images
 def test_dataset_getitem(cfg):
     """Test loading a single sample."""
     ds = beetlepalooza.Dataset(cfg)
@@ -74,6 +82,7 @@ def test_dataset_getitem(cfg):
     assert Path(sample["img_fpath"]).exists(), f"Image {sample['img_fpath']} not found"
 
 
+@needs_images
 def test_dataset_multiple_samples(cfg):
     """Test loading multiple samples to ensure consistency."""
     ds = beetlepalooza.Dataset(cfg)
@@ -98,6 +107,7 @@ def test_dataset_with_different_annotators():
     assert default_len > 0
 
 
+@needs_images
 @pytest.mark.parametrize("idx", [0, 1])
 def test_dataset_indexing(cfg, idx):
     """Test various indexing patterns."""
@@ -107,6 +117,7 @@ def test_dataset_indexing(cfg, idx):
     assert sample is not None
 
 
+@needs_images
 def test_dataset_last_item(cfg):
     """Test accessing the last item in the dataset."""
     ds = beetlepalooza.Dataset(cfg)
@@ -116,6 +127,7 @@ def test_dataset_last_item(cfg):
     assert sample is not None
 
 
+@needs_images
 def test_with_grain_transforms(cfg):
     """Test integration with grain transformations."""
     ds = beetlepalooza.Dataset(cfg)
@@ -132,6 +144,7 @@ def test_with_grain_transforms(cfg):
     assert hasattr(transformed["img"], "mode")
 
 
+@needs_images
 def test_sample_matches_utils_sample_type(cfg):
     """Test that returned samples match the utils.Sample TypedDict."""
     ds = beetlepalooza.Dataset(cfg)
@@ -154,6 +167,7 @@ def test_index_out_of_range_fails(cfg):
         _ = ds[len(ds)]
 
 
+@needs_images
 def test_points_are_valid_coordinates(cfg):
     """Test that point coordinates are reasonable (non-negative, finite)."""
     ds = beetlepalooza.Dataset(cfg)

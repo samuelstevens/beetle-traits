@@ -8,7 +8,7 @@ Training only logs aggregate cm errors, so percent length error (`length_line_er
 Both are ViT-B, seed 17, 60k steps, and differ only in `training_annotations`. Appended training annotations are always tagged `train`, so the val split is identical for both.
 
 Run with:
-    uv run launch.py inference --sweep docs/experiments/020-redoing-active-learning-runs/inference.py --slurm-acct PAS2136 --slurm-partition nextgen
+    uv run launch.py inference --sweep docs/experiments/021-redoing-active-learning-runs/inference.py --slurm-acct PAS2136 --slurm-partition nextgen
 """
 
 import pathlib
@@ -18,7 +18,7 @@ BIOREPO_HF_ROOT = ESS / "Subset-Exp"
 BIOREPO_ANN_FPATH = ESS / "biorepo-formatted/annotations.json"
 BIOREPO_ROUND1_ANN_FPATH = ESS / "active_learning_round1/round1/annotations.json"
 
-OUT_DPATH = pathlib.Path("docs/experiments/020-redoing-active-learning-runs/results")
+OUT_DPATH = pathlib.Path("docs/experiments/021-redoing-active-learning-runs/results")
 
 # wandb run id -> arm label
 RUNS = {"9cq18h6m": "round1", "95o81a04": "no-anns"}

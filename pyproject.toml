@@ -1,10 +1,11 @@
 [project]
 name = "btx"
 version = "0.1.0"
-description = "Beetle trait extraction."
+description = "Measure ground beetle elytra length and width from NEON Biorepository tray images."
 readme = "README.md"
 authors = [
-    { name = "Samuel Stevens", email = "samuel.robert.stevens@gmail.com" }
+    { name = "Nathan Cain" },
+    { name = "Samuel Stevens", email = "samuel.robert.stevens@gmail.com" },
 ]
 requires-python = ">=3.12"
 dependencies = [

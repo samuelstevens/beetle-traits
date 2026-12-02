@@ -31,9 +31,11 @@ def _spatial_sample() -> dict[str, object]:
     return sample
 
 
-def test_augment_config_requires_fixed_size():
+def test_augment_config_requires_patch_divisible_size():
+    # Any multiple of the ViT patch size (16) is allowed: the elytra model uses 256, the scale-bar model 512.
+    btx.data.transforms.AugmentConfig(size=512)
     with pytest.raises(AssertionError):
-        btx.data.transforms.AugmentConfig(size=128)
+        btx.data.transforms.AugmentConfig(size=250)
 
 
 @pytest.mark.parametrize("prob", [-0.1, 1.1])

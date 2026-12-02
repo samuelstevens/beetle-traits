@@ -38,6 +38,8 @@ The models were trained only on NEON Biorepository / CarabidImaging tray photogr
 
 Not suitable: field photos, live beetles, specimens in vials, whole tray images, non-carabid beetles. See the model card for known limitations.
 
+**Getting crops.** These tools start from crops; they do not find beetles in a tray photo. The crops the models were trained on, and the scale-bar crops, came from the imaging and cropping workflow in East et al. (2026), [From collection trays to AI-ready data: An operational framework for automated batch entomological specimen processing](https://doi.org/10.3897/BDJ.14.e213516), *Biodiversity Data Journal* 14: e213516, with code at https://github.com/Imageomics/CarabidImaging. Following that workflow gives crops that match what the models expect.
+
 ### Output columns
 
 | `--kind elytra` | meaning |
@@ -102,12 +104,14 @@ A retrained elytra model will not match the released one's numbers to the last d
 
 ## Where each result comes from
 
+See [`docs/experiments/README.md`](docs/experiments/README.md) for what each experiment folder contains.
+
 | result | value | produced by |
 |---|---|---|
 | released elytra model | `zl0jp66x` | `docs/experiments/014-include-spread-elytra/sweeps/train.py` |
 | released scale-bar model | `u39iaei2` | `docs/experiments/013-scalebar-training/sweeps/train.py` |
-| elytra length error, base annotations only | 2.92% mean | exp 020-redoing-active-learning-runs, run `95o81a04` |
-| ... after active-learning round 1 | 2.55% mean | exp 020-redoing-active-learning-runs, run `9cq18h6m` |
+| elytra length error, base annotations only | 2.92% mean | exp 021-redoing-active-learning-runs, run `95o81a04` |
+| ... after active-learning round 1 | 2.55% mean | exp 021-redoing-active-learning-runs, run `9cq18h6m` |
 | ... after round 2 (released model) | 2.29% mean, 1.65% median | `zl0jp66x`; 2.28% on the fixed 656-beetle validation split used by the 020 runs (`020-beetlepalooza-ablation/results/exp014-vitb_zl0jp66x.parquet`) |
 | elytra width error | 1.78% mean, 1.23% median | `zl0jp66x` |
 | scale-bar length error | 0.544% | TODO: no script in the repo computes this |
@@ -142,7 +146,7 @@ Checkpoints from training contain the DINOv3 backbone's architecture in their he
 | `train_scalebar.py` | scale-bar model training |
 | `measure.py` | folder of crops -> CSV, for using the released models |
 | `configs/` | training recipes for the two released models; inputs from `BTX_DATA_ROOT` (see `src/btx/paths.py`) |
-| `docs/experiments/NNN-name/` | one folder per experiment: sweep configs, analysis notebooks (marimo), results |
+| `docs/experiments/NNN-name/` | one folder per experiment: sweep configs, analysis notebooks (marimo), results. [`docs/experiments/README.md`](docs/experiments/README.md) says what each one is. |
 | `data/` | formatted Hawaii and BeetlePalooza annotations |
 | `tests/` | unit and integration tests |
 

@@ -121,6 +121,7 @@ Coordinates are in each input image's own pixels. Divide a beetle's `length_px` 
 - **Beetle crops:** one pinned ground beetle per image, photographed from above on a plain tray background, whole beetle in frame. Any size and orientation; crops are resized to 256 x 256 without keeping the aspect ratio.
 - **Scale-bar crops:** a tight crop around a scale bar spanning exactly 1 cm, from the same tray image and at the same resolution as that tray's beetle crops.
 - **Formats:** png, jpg or tif.
+- **Getting crops:** the models do not find beetles in a tray photo. The training crops and scale-bar crops came from the workflow in East et al. (2026), "From collection trays to AI-ready data", Biodiversity Data Journal 14: e213516 (https://doi.org/10.3897/BDJ.14.e213516); code at https://github.com/Imageomics/CarabidImaging.
 
 The GitHub README describes the output columns in full.
 
