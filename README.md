@@ -4,8 +4,12 @@ Measure ground beetle (Carabidae) elytra length and width from NEON Biorepositor
 
 A frozen DINOv3 vision transformer with a small heatmap head finds the two endpoints of the elytra length line and the elytra width line on a crop of one beetle. A second, smaller model of the same design finds the ends of each tray's 1 cm scale bar, which converts pixel lengths to centimeters. We used the two models to measure every ground beetle in the NEON Biorepository tray images (63,927 beetles after quality review), with 2.29% mean (1.65% median) error on elytra length for held-out specimens.
 
-- **Models:** TODO: `https://huggingface.co/imageomics/beetle-elytra-length-predictor` (placeholder; see `model_card.md`)
+- **Models:** https://huggingface.co/imageomics/beetle-elytra-measurement-predictor (see `model_card.md`)
 - **Final measurements:** `docs/experiments/019-full-measurements/results/beetle_lengths_cm_clean.csv` (TODO: move to the published dataset)
+
+![Predicted elytra length (yellow) and width (cyan) on six randomly chosen NEON Biorepository beetles](docs/images/example-predictions.png)
+
+*The released elytra model on six randomly chosen beetles from the NEON Biorepository collection.*
 
 ## Quickstart: measure your own crops
 
@@ -23,9 +27,17 @@ uv run measure.py --imgs-dpath beetle_crops/ --out-fpath lengths.csv
 uv run measure.py --kind scalebar --imgs-dpath scalebar_crops/ --out-fpath px_per_cm.csv
 ```
 
-The first run downloads the released checkpoint from Hugging Face (TODO: repo not public yet). Pass `--ckpt-fpath` to use a local checkpoint instead.
+The first run downloads the released checkpoint from Hugging Face (`imageomics/beetle-elytra-measurement-predictor`; TODO: private until release). Pass `--ckpt-fpath` to use a local checkpoint instead.
 
 Divide a beetle's `length_px` and `width_px` by the `px_per_cm` of its tray to get centimeters.
+
+To check predictions by eye, draw the lines on a random sample of your images (as in the figure above):
+
+```sh
+uv run python -m btx.scripts.draw_predictions --preds-fpath lengths.csv --out-fpath sample.png --n 8
+```
+
+Add `--title-col <column>` to label each image with a column you joined onto the CSV, such as species.
 
 ### What your images need to look like
 
@@ -114,7 +126,7 @@ See [`docs/experiments/README.md`](docs/experiments/README.md) for what each exp
 | ... after active-learning round 1 | 2.55% mean | exp 021-redoing-active-learning-runs, run `9cq18h6m` |
 | ... after round 2 (released model) | 2.29% mean, 1.65% median | `zl0jp66x`; 2.28% on the fixed 656-beetle validation split used by the 020 runs (`020-beetlepalooza-ablation/results/exp014-vitb_zl0jp66x.parquet`) |
 | elytra width error | 1.78% mean, 1.23% median | `zl0jp66x` |
-| scale-bar length error | 0.544% | TODO: no script in the repo computes this |
+| scale-bar length error | 0.544% mean, 0.544% median, 1.58% max (15 validation clips) | `docs/experiments/013-scalebar-training/eval_length_error.py` |
 | BeetlePalooza ablation | | `docs/experiments/020-beetlepalooza-ablation/analyze.py` |
 | px per cm for every tray | 3,597 trays | `docs/experiments/018-scalebar-recrop/` (`sweeps/infer_crops.py`, then `merge_px_per_cm.py`) |
 | final measurements | 63,927 beetles | `docs/experiments/019-full-measurements/` (`sweeps/inference.py`, `sweeps/inference_recrop.py`, then `convert_to_cm.py`) |

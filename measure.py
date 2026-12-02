@@ -55,8 +55,8 @@ class Config:
     """`elytra` for single-beetle crops, `scalebar` for scale-bar crops."""
     ckpt_fpath: pathlib.Path | None = None
     """Local checkpoint (.eqx). If omitted, the released checkpoint for `--kind` is downloaded from `--hf-repo`."""
-    hf_repo: str = "imageomics/beetle-elytra-length-predictor"
-    """Hugging Face model repo holding the released checkpoints. TODO: placeholder until the repo exists."""
+    hf_repo: str = "imageomics/beetle-elytra-measurement-predictor"
+    """Hugging Face model repo holding the released checkpoints."""
     hf_revision: str = "main"
     """Branch, tag or commit of `--hf-repo` to download from."""
     batch_size: int = 64

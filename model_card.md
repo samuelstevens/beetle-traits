@@ -28,9 +28,9 @@ metrics:
 model_description: Frozen DINOv3 ViT backbones with deconvolutional heatmap heads that measure ground beetle (Carabidae) elytra length and width from NEON Biorepository tray images, plus a companion scale-bar model that converts pixel measurements to centimeters.
 ---
 
-# Model Card for beetle-elytra-length-predictor
+# Model Card for beetle-elytra-measurement-predictor
 
-beetle-elytra-length-predictor provides elytra length and width measurements of individual ground beetles (Carabidae) from NEON Biorepository tray images. The repository holds two checkpoints that together form one measurement pipeline:
+beetle-elytra-measurement-predictor provides elytra length and width measurements of individual ground beetles (Carabidae) from NEON Biorepository tray images. The repository holds two checkpoints that together form one measurement pipeline:
 
 | file | role | backbone | input | output |
 |---|---|---|---|---|
@@ -39,13 +39,15 @@ beetle-elytra-length-predictor provides elytra length and width measurements of 
 
 An elytra measurement in centimeters is the predicted line length in pixels divided by the tray's `px_per_cm`.
 
-TODO: add figure of predicted length/width lines over example crops (e.g. `docs/experiments/019-full-measurements/results/beetle_predictions_5.png`).
+![Predicted elytra length (yellow) and width (cyan) on six randomly chosen NEON Biorepository beetles](example-predictions.png)
+
+*The elytra model on six randomly chosen beetles from the NEON Biorepository collection; length in yellow, width in cyan.*
 
 ## Model Details
 
 ### Model Description
 
-The elytra model is the main model. We built it to measure elytra length and width for every ground beetle in the NEON Biorepository tray images, about 64,000 specimens, of which only a small fraction had been measured by hand. Given a crop of a single beetle, it predicts the two endpoints of the elytra length line and the two endpoints of the width line. The distance between each pair of endpoints is the trait measurement in pixels.
+elytra-keypoints.eqx measures elytra length and width for every ground beetle in the NEON Biorepository tray images, about 64,000 specimens, of which only a small fraction had been measured by hand. Given a crop of a single beetle, it predicts the two endpoints of the elytra length line and the two endpoints of the width line. The distance between each pair of endpoints is the trait measurement in pixels.
 
 The scale-bar model is a secondary model. It exists only to convert those pixel measurements to centimeters for trays that have no hand-annotated scale bar. Given a crop around a tray's 1 cm scale bar, it predicts the bar's two endpoints, and their distance gives that tray's pixels per centimeter.
 
@@ -53,17 +55,17 @@ Both models use the same architecture, in the style of ViTPose: a frozen DINOv3 
 
 - **Developed by:** Nathan Cain and Sam Stevens
 - **Model type:** Keypoint / landmark localization (heatmap regression) on a frozen vision transformer
-- **License:** [DINOv3 License](LICENSE.md). The checkpoints contain Meta's DINOv3 backbone weights, which may only be redistributed under that license; by using these files you agree to its terms, including its restrictions on prohibited uses. The code in the GitHub repository is licensed separately (TODO).
+- **License:** [DINOv3 License](LICENSE.md). The checkpoints contain Meta's DINOv3 backbone weights, which may only be redistributed under that license.
 - **Fine-tuned from model:** DINOv3 ViT-B/16 (elytra model) and DINOv3 ViT-S/16 (scale-bar model). The backbones are frozen; only the decoder heads were trained.
 
 ### Model Sources
 
 - **Repository:** https://github.com/samuelstevens/beetle-traits
-- **Model:** TODO: https://huggingface.co/imageomics/beetle-elytra-length-predictor (placeholder name)
+- **Model:** https://huggingface.co/imageomics/beetle-elytra-measurement-predictor
 
 ## Uses
 
-These models are intended to measure elytra length and width of ground beetles in images taken in the museum-tray style: pinned specimens photographed from above on a tray with a 1 cm scale bar. They were built to measure every ground beetle in the NEON Biorepository tray images; we release them mainly so those measurements can be reproduced and audited.
+These models are intended to measure elytra length and width of ground beetles in images taken in the museum-tray style: pinned specimens photographed from above on a tray with a 1 cm scale bar. They were built to measure every ground beetle in the NEON Biorepository tray images.
 
 ### Direct Use
 
@@ -76,16 +78,14 @@ These models are intended to measure elytra length and width of ground beetles i
 This model may not provide reliable predictions for:
 
 - ground beetles in a setting other than museum tray collections (e.g. field photos, live animals, ethanol-preserved specimens in vials)
-- non ground beetles
 - images with heavy imaging artifacts, such as unusual lighting, a different beetle pose, or poor focus
 - whole tray images. The elytra model expects one beetle per crop, and the scale-bar model expects a tight crop around the scale bar, not a full tray.
 - scale bars that do not span exactly 1 cm. The conversion assumes the bar's pixel length is `px_per_cm`.
-- other traits or body parts. The output heatmaps encode only the two elytra lines.
 
 ## Bias, Risks, and Limitations
 
 - **Errors are long-tailed.** Median error is well below the mean, and a minority of specimens have much larger errors. Report both statistics when using these measurements.
-- **Scale-bar error propagates to every beetle in a tray.** Each centimeter value inherits the error of its tray's `px_per_cm`. For unannotated trays the scale bar is model-predicted, with about 0.55-0.61% error.
+- **Scale-bar error propagates to every beetle in a tray.** Each centimeter value inherits the error of its tray's `px_per_cm`. For unannotated trays the scale bar is model-predicted, with 0.544% mean bar-length error (up to 1.58%) on the 15 validation clips.
 - **Taxonomic coverage is uneven.** Training data are dominated by BeetlePalooza (about 84% of samples; length supervision only) and by a few genera. Many species in the NEON Biorepository have few or no training examples, and errors are higher on species not seen in training.
 
 ### Recommendations
@@ -142,11 +142,11 @@ For batched inference over a dataset (with per-specimen entropy and CLS embeddin
 
 | dataset | split | beetles | trays | species | genera | traits supervised |
 |---|---|---|---|---|---|---|
-| NEON Biorepository (base annotations) | train | 112 | 4 | 4 | 4 | length + width |
-| NEON Biorepository (base annotations) | val | 676 | 72 | 74 | 48 | length + width |
-| NEON Biorepository (active learning, rounds 1 + 2) | train | 941 | TODO | 64 | 35 | length + width |
-| [Hawaii-beetles](https://huggingface.co/datasets/imageomics/Hawaii-beetles) | train | 1,029 | 354 | 6 | 2 | length + width |
-| [Hawaii-beetles](https://huggingface.co/datasets/imageomics/Hawaii-beetles) | val | 136 | 55 | 14 | 4 | length + width |
+| NEON Biorepository (base annotations) | train | 132 | 4 | 4 | 4 | length + width |
+| NEON Biorepository (base annotations) | val | 656 | 72 | 74 | 48 | length + width |
+| NEON Biorepository (active learning, rounds 1 + 2) | train | 923 | 70 | 63 | 34 | length + width |
+| [Hawaii-beetles](https://huggingface.co/datasets/imageomics/Hawaii-beetles) | train | 1,030 | 355 | 6 | 2 | length + width |
+| [Hawaii-beetles](https://huggingface.co/datasets/imageomics/Hawaii-beetles) | val | 135 | 54 | 14 | 4 | length + width |
 | [2018-NEON-beetles](https://huggingface.co/datasets/imageomics/2018-NEON-beetles) (BeetlePalooza) | train | 10,777 | 574 | 83 | 34 | length only |
 
 NEON Biorepository annotations were collected in the Toronto Annotation Suite (TORAS) on whole tray images. Elytra length runs from the top of the scutellum to the bottom of the elytra. For specimens with spread elytra, it is measured along the left elytron and width spans the outer edges of both. The splits are tray-aware: all beetles from one tray go to the same split, so tray-specific properties such as lighting cannot leak into validation. Species with only one tray go entirely to validation; for other species, one tray is held out.
@@ -155,7 +155,7 @@ The active-learning annotations come from two rounds. In each round, the current
 
 The scale-bar model was trained on 58 annotated scale bars and validated on 15. Each is a crop around the bar, taken from NEON Biorepository tray images.
 
-TODO: fill in the active-learning tray count, and check all counts against the final annotation files.
+Counts are the beetles the training code loads from the final annotation files, after dropping annotations with malformed measurements (the active-learning file holds 941 annotations from 71 trays; 923 from 70 trays remain), using the deterministic tray-level split that the current code draws. The released elytra model was trained before that split was made deterministic, so its own split differed slightly (for example 676 rather than 656 BioRepo validation beetles).
 
 ### Training Procedure
 
@@ -217,7 +217,7 @@ We report the mean and the median because the error distribution is long-tailed.
 |---|---|---|---|
 | elytra model | elytra length | 2.29% | 1.65% |
 | elytra model | elytra width | 1.78% | 1.23% |
-| scale-bar model | scale-bar length | 0.544% | TODO |
+| scale-bar model | scale-bar length | 0.544% | 0.544% |
 
 Effect of the active-learning annotations on elytra length error:
 
@@ -231,7 +231,7 @@ All three runs use the same recipe (ViT-B/16, 60,000 steps, learning rate 0.01) 
 
 #### Summary
 
-On held-out NEON Biorepository trays, the elytra model measures elytra length to within 2.29% on average (1.65% median), and the scale-bar model recovers the 1 cm scale to within about 0.5%.
+On held-out NEON Biorepository trays, the elytra model measures elytra length to within 2.29% on average (1.65% median), and the scale-bar model recovers the 1 cm scale to within 0.544% on average (`docs/experiments/013-scalebar-training/eval_length_error.py`).
 
 ## Environmental Impact
 
@@ -241,7 +241,7 @@ Carbon emissions can be estimated using the [Machine Learning Impact calculator]
 - **Hours used:** about 9 GPU-hours for the two released checkpoints (excluding hyperparameter sweeps and earlier active-learning rounds)
 - **Cloud Provider:** None (on-premises, Ohio Supercomputer Center)
 - **Compute Region:** Ohio, USA
-- **Carbon Emitted:** TODO
+- **Carbon Emitted:** about 1.1 kg CO2eq (estimate: about 8.9 GPU-hours at the A100 PCIe's 250 W rated power is about 2.2 kWh, at roughly 0.5 kg CO2eq/kWh for the Ohio grid, EPA eGRID subregion RFC West; GPU power only, released runs only)
 
 ## Technical Specifications
 
@@ -266,10 +266,10 @@ TODO: add the DOI once generated.
 ```
 @software{TODO,
   author = {Cain, Nathan and Stevens, Samuel},
-  title = {beetle-elytra-length-predictor},
+  title = {beetle-elytra-measurement-predictor},
   year = {2026},
   doi = {TODO},
-  url = {https://huggingface.co/imageomics/TODO}
+  url = {https://huggingface.co/imageomics/beetle-elytra-measurement-predictor}
 }
 ```
 
