@@ -82,15 +82,25 @@ class Model(eqx.Module):
     heatmap_size: int
     """Expected side length for decoder output heatmaps."""
 
-    def __init__(self, cfg: Heatmap, *, key: chex.PRNGKey):
+    def __init__(
+        self,
+        cfg: Heatmap,
+        *,
+        key: chex.PRNGKey,
+        vit_cfg: dinov3.Config | None = None,
+    ):
         """Initialize the heatmap decoder and load frozen DINOv3 weights.
 
         Args:
             cfg: Heatmap model configuration.
             key: JAX PRNG key used to initialize decoder layers.
+            vit_cfg: If given, build a randomly initialized ViT with this architecture instead of loading `cfg.dinov3_ckpt`. Only for loading a checkpoint, which then overwrites every weight.
         """
         k1, k2, k3, k4 = jax.random.split(key, 4)
-        self.vit = dinov3.load(cfg.dinov3_ckpt)
+        if vit_cfg is None:
+            self.vit = dinov3.load(cfg.dinov3_ckpt)
+        else:
+            self.vit = dinov3.VisionTransformer(vit_cfg, key=key)
         d_model = self.vit.cfg.embed_dim
 
         self.deconv1 = eqx.nn.ConvTranspose2d(

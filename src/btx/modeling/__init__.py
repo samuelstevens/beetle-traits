@@ -18,28 +18,35 @@ import jax
 import btx.objectives
 import btx.objectives.heatmap
 
-from . import frozen, heatmap, toy
+from . import dinov3, frozen, heatmap, toy
 
 Config = toy.Toy | frozen.Frozen | heatmap.Heatmap
 
 
 @beartype.beartype
-def make(cfg: Config, key: chex.PRNGKey) -> eqx.Module:
+def make(
+    cfg: Config, key: chex.PRNGKey, *, vit_cfg: dinov3.Config | None = None
+) -> eqx.Module:
     """Construct a model from configuration.
 
     Args:
         cfg: Model configuration variant.
         key: Random key used for initializing trainable layers.
+        vit_cfg: Heatmap models only. Build the ViT from this architecture instead of loading the DINOv3 checkpoint; see `heatmap.Model`.
 
     Returns:
         Instantiated Equinox model.
     """
+    if not isinstance(cfg, heatmap.Heatmap):
+        assert vit_cfg is None, (
+            f"vit_cfg is only supported for Heatmap, got {type(cfg)}"
+        )
     if isinstance(cfg, toy.Toy):
         return toy.Model(cfg, key=key)
     elif isinstance(cfg, frozen.Frozen):
         return frozen.Model(cfg, key=key)
     elif isinstance(cfg, heatmap.Heatmap):
-        return heatmap.Model(cfg, key=key)
+        return heatmap.Model(cfg, key=key, vit_cfg=vit_cfg)
     else:
         tp.assert_never(cfg)
 
@@ -66,6 +73,9 @@ def save_ckpt(
         "objective_cfg_type": type(objective_cfg).__qualname__,
         "objective_cfg": dataclasses.asdict(objective_cfg),
     }
+    if isinstance(model, heatmap.Model):
+        # The weights already hold the full ViT; storing its architecture lets load_ckpt rebuild it without the DINOv3 checkpoint file.
+        header["vit_cfg"] = dataclasses.asdict(model.vit.cfg)
     with open(fpath, "wb") as fd:
         fd.write((json.dumps(header, default=str) + "\n").encode("utf-8"))
         eqx.tree_serialise_leaves(fd, model)
@@ -103,6 +113,8 @@ def load_ckpt(
         fpath: Path to checkpoint file.
         key: Optional PRNG key for model construction. Weights are overwritten by checkpoint, so the key value doesn't matter.
 
+    Checkpoints with a `vit_cfg` header entry are self-contained. Older ones without it also read the DINOv3 checkpoint named in `model_cfg.dinov3_ckpt` to build the ViT (its weights are then overwritten); re-save them with `btx.scripts.add_vit_cfg` to make them self-contained.
+
     Returns:
         Tuple of (model, model_cfg, objective_cfg).
     """
@@ -112,6 +124,7 @@ def load_ckpt(
         header = json.loads(fd.readline())
         model_cfg = _parse_model_cfg(header)
         objective_cfg = _parse_objective_cfg(header)
-        model = make(model_cfg, key)
+        vit_cfg = dinov3.Config(**header["vit_cfg"]) if "vit_cfg" in header else None
+        model = make(model_cfg, key, vit_cfg=vit_cfg)
         model = eqx.tree_deserialise_leaves(fd, model)
     return model, model_cfg, objective_cfg
